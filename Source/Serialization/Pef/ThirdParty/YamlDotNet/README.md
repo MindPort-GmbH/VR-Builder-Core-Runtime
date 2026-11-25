@@ -1,0 +1,60 @@
+# Vendored YamlDotNet (scanner and parser only)
+
+- Version: YamlDotNet 18.1.0
+- Source: https://github.com/aaubry/YamlDotNet, tag commit `748334a8fa7c227740018b284b71ad95cc6b7fc7`
+- Archive: `YamlDotNet-18.1.0.tar.gz`, SHA-256 `80a782fc79475b7c09bf92a27e7084b5eb2cdabd90bf6a02ae7311f96e0ceef8`
+- Licences: `LICENSE.txt` (MIT, YamlDotNet) and `LICENSE-libyaml` (libyaml, MIT), copied from the archive.
+- Licence headers: every file keeps the archive's header text. The only change to a header is the namespace, which does not appear in the header.
+
+## What is included
+
+`Core/` (scanner, parser, events, tokens, look-ahead buffer, object pool) and the helpers that remain in `Helpers/`.
+No emitter, serializer, object model, merging parser, or helpers that only those use. Files removed for VR Builder:
+`ForwardAnchorNotSupportedException.cs`, `AnchorNotFoundException.cs`, `RecursionLevel.cs`,
+`MaximumRecursionLevelReachedException.cs`, `ObjectPool/StringLookAheadBufferPool.cs`, `ParserExtensions.cs`,
+`CultureInfoAdapter.cs`, `Helpers/DictionaryExtensions.cs`, `Helpers/IOrderedDictionary.cs`,
+`Helpers/ReadOnlyCollectionExtensions.cs`, `Core/StringLookAheadBuffer.cs`, `Helpers/Polyfills.cs`. The build does not need them.
+
+## Changes made for VR Builder
+
+- Namespace prefixed to `VRBuilder.Core.Serialization.Pef.ThirdParty.YamlDotNet`.
+- Every type is `internal`, so nothing leaks out of the Core assembly.
+- Nullable annotations are inside a `#nullable enable` context (the Core assembly compiles without nullable).
+
+Every local change is marked in code with `VRB patch:`. The list:
+
+1. `Core/CharacterAnalyzer.cs`, `IsBreak`: only CR and LF are line breaks (YAML 1.2, decision R10). U+0085, U+2028 and U+2029 are ordinary characters.
+2. `Core/Scanner.cs`, `ReadLine`: CR LF folds to LF only; NEL is not a line break (R10).
+3. `Core/Scanner.cs`, plain scalars: `isAliasValue` is decided once, on the scalar's first character. It was re-evaluated after every space, so `x *ax: q` lost its mapping separator.
+4. `Core/Scanner.cs`, tabs in block context (`ScanToNextToken`, `ConsumeBlockTabs`): a run of spaces and tabs is consumed and checked without lookahead. A run before a comment, a line break or the end of input is blank white space. Otherwise a tab may not be indentation, and may not lead into "-" or "?" followed by white space. The run's position is remembered (`tabRunLine`, `tabRunIndex`).
+5. `Core/Scanner.cs`, `FetchValue`: a mapping key that follows a tab on the same line is refused (compact mapping after a tab: "-<TAB>a: b", "? a" / ":<TAB>b: c").
+6. `Core/Scanner.cs`, `CheckWhiteSpace`: inside a flow collection that is inside a block, a tab may not be the indentation of a continuation line (its column must be past the block indentation).
+7. `Core/Scanner.cs`, quoted scalars: the same indentation rule for tabs on continuation lines. Plain scalars: the tab-indentation check exempts blank lines and comment lines (a line holding only white space, or white space and a comment, is blank, l-comment and l-empty); a tab that is indentation on a line with content is refused.
+8. `Core/Scanner.cs`, comments (`IsCommentStart`, `FetchNextToken`): a '#' starts a comment only after white space or at a line start. A '#' that reaches token start is a syntax error.
+9. `Core/Scanner.cs`, bookkeeping: `lineHasContent`, `previousCharacter` (set in `Skip` and `SkipLine`), `flowMappings` (a stack of flow collection kinds, pushed and popped with the flow level).
+10. `Core/Scanner.cs`, simple keys: a key inside a flow mapping is not made stale by a line break (`SimpleKey.InFlowMapping`), and the value indicator is recognised after it (`{a<LF>: b}`), also after an explicit `?` key (`{? a<LF>: b}`). Keys in flow sequences keep the one-line rule (`[a<LF>: b]` stays a syntax error; `[? a<LF>: b]` is valid).
+11. `Core/Scanner.cs`, quoted scalars: an escaped surrogate must be a high one followed by a low one. `\uD83D\uD83D` and `\uDE00\uD83D` are syntax errors, not U+FFFD.
+12. `Core/AnchorName.cs` and `Core/Tokens/TagDirective.cs`: `RegexOptions.Compiled` removed, because it emits IL and does not work under IL2CPP.
+13. `Core/Constants.cs`, `Core/Parser.cs`, `Core/Scanner.cs`: C# 12 collection expressions replaced for the C# 9 target.
+14. `Core/AnchorName.cs` and `Core/TagName.cs`: `Empty` assigned `default` (CS0649 warning).
+15. `Core/Parser.cs`, one `if`: `current!` for a null state the compiler cannot see (CS8602).
+16. `#nullable enable` pragma added to the files that use nullable annotations (mechanical, no behaviour change).
+17. `Core/Scanner.cs`, `ScanToNextToken` and the quoted-scalar white-space path (W8, literal YAML 1.2.2 indentation): inside a flow collection that is inside a block, a continuation line whose first token starts at a column not past the block indentation is `Syntax` (`k: [<LF> a<LF>]`, `k: 'a<LF>'`). Its spaces-only form is valid (`k: [<LF> a<LF> ]`). The root flow collection at column zero is exempt, because no block holds it.
+18. `Core/Scanner.cs`, `FetchFlowEntry`: a ',' resets `flowCollectionFetched` and `flowScalarFetched`. Before, `[[a],:"a"]` skipped the ':' as the separator of a JSON-like key and read `"a"`; now `:"a"` is plain text (ns-plain-first, a plain-safe character after ':').
+19. `Core/Scanner.cs`, `RemoveAllSimpleKeys` (used by `FetchStreamEnd` and `FetchDocumentIndicator`): a stream or document marker ends the possible simple keys of every flow level, not only the innermost. `FetchMoreTokens` and `FetchNextToken` fetch nothing after STREAM-END. Before, `k: {[` kept an outer flow-mapping key possible and the token queue grew without end (B1).
+20. `Core/Scanner.cs`, `IncreaseFlowLevel`: a flow collection deeper than `PefLimits.MaxDepth` (128) throws one `SyntaxErrorException` before anything is pushed. Before, the walk over all simple keys on every token made 32 KB of nested `{` quadratic (B2).
+
+Checked and not patched: lone surrogate escapes, NUL and other control escapes, and the 1024-unit implicit-key limit already behave as the plan requires.
+
+## Known limits
+
+- Intended refusals of the literal YAML 1.2.2 indentation (W8): a closing bracket, brace or quote of a flow or quoted value inside a block must be indented more than the block (`k: [<LF> a<LF>]` and `k: 'a<LF>'` are Syntax; `k: [<LF> a<LF> ]` is valid).
+- Intended: a tab-only line inside a multi-line plain scalar that continues is refused (YAML 1.2.2); a tab-only line after a value is blank.
+- `[%""]`, `[|]` and `[>]` are accepted as plain text.
+- `? a<LF> : b` is refused. Whether the grammar allows the space before the value indicator here is not settled; it is kept as refused.
+- A double colon after a quoted key, as in `["a"::?<LF> ]`, is refused.
+- `{: a}` and `[: b]` are refused with a general message, not one that names the empty key.
+- Several errors are reported for one breach in `?<LF>: v` (three null errors instead of one), `[?]`, `{?}` and `? [~]`. Each is a correct refusal; the count is not minimised.
+- Parser failures that follow a directive or character error are shown only after that error is fixed.
+- At most 1000 `Syntax` errors are reported per file, then one notice that more were left out (W5).
+- The positions of a few bare parser failures (errors without a scanner error) are the parser's stopping point, not the start of the construct that failed.
