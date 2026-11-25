@@ -135,6 +135,15 @@ namespace VRBuilder.Core.Serialization.Pef
             return kind == PefEntityKind.Process || kind == PefEntityKind.Chapter || kind == PefEntityKind.Step;
         }
 
+        /// <summary>
+        /// Appends one of the format's own keys to a path. Those keys are plain identifiers, so the identifier check of
+        /// <see cref="PefPath.Key"/> is not repeated for every entity. Arbitrary keys of a file still go through <see cref="PefPath.Key"/>.
+        /// </summary>
+        private static string Field(string parent, string key)
+        {
+            return string.IsNullOrEmpty(parent) ? key : parent + "." + key;
+        }
+
         private static string Describe(PefNode node)
         {
             if (node == null)
@@ -573,11 +582,25 @@ namespace VRBuilder.Core.Serialization.Pef
                 var hasSlug = node.TryGet("slug", out var slugNode);
                 var hasId = node.TryGet("id", out var idNode);
 
-                if (hasSlug && hasId)
+                if (!hasSlug && !hasId)
+                {
+                    Recover(
+                        PefDiagnosticKind.Missing,
+                        path,
+                        "The " + KindName(kind) + " has neither a 'slug' nor an 'id'; it is dropped.",
+                        node.Line,
+                        node.Column);
+                    entity.Dropped = true;
+                    return;
+                }
+
+                // Spec section 15: a WrongType key is treated as absent. Missing is reported only when no key was written.
+                var slugIsText = hasSlug && slugNode.Kind == PefNodeKind.Text;
+                if (slugIsText && hasId)
                 {
                     Recover(
                         PefDiagnosticKind.SlugAndId,
-                        PefPath.Key(path, "id"),
+                        Field(path, "id"),
                         "The " + KindName(kind) + " has both a 'slug' and an 'id'; the id is ignored.",
                         idNode.Line,
                         idNode.Column);
@@ -585,8 +608,8 @@ namespace VRBuilder.Core.Serialization.Pef
 
                 if (hasSlug)
                 {
-                    var slugPath = PefPath.Key(path, "slug");
-                    if (slugNode.Kind != PefNodeKind.Text)
+                    var slugPath = Field(path, "slug");
+                    if (!slugIsText)
                     {
                         Recover(
                             PefDiagnosticKind.WrongType,
@@ -605,55 +628,52 @@ namespace VRBuilder.Core.Serialization.Pef
                             slugNode.Line,
                             slugNode.Column);
                         entity.Dropped = true;
+                        return;
                     }
                     else
                     {
                         entity.Slug = slugNode.AsText;
-                    }
-                }
-                else if (hasId)
-                {
-                    var idPath = PefPath.Key(path, "id");
-                    if (idNode.Kind != PefNodeKind.Text)
-                    {
-                        Recover(
-                            PefDiagnosticKind.WrongType,
-                            idPath,
-                            "'id' must be text, found " + Describe(idNode) + "; it is treated as absent.",
-                            idNode.Line,
-                            idNode.Column);
-                    }
-                    else if (!PefKeyGrammar.TryParseGuid(idNode.AsText, out var guid))
-                    {
-                        Recover(
-                            PefDiagnosticKind.BadGuid,
-                            idPath,
-                            "The id '" + idNode.AsText + "' is not a GUID; the " + KindName(kind) + " is dropped.",
-                            idNode.Line,
-                            idNode.Column);
-                        entity.Dropped = true;
-                    }
-                    else
-                    {
-                        entity.Guid = guid;
+                        return;
                     }
                 }
 
-                if (entity.Slug == null && !entity.Guid.HasValue && !entity.Dropped)
+                // No usable slug: the id decides, and when there is none the entity is dropped by the WrongType alone.
+                if (!hasId)
+                {
+                    entity.Dropped = true;
+                    return;
+                }
+
+                var idPath = Field(path, "id");
+                if (idNode.Kind != PefNodeKind.Text)
                 {
                     Recover(
-                        PefDiagnosticKind.Missing,
-                        path,
-                        "The " + KindName(kind) + " has neither a 'slug' nor an 'id'; it is dropped.",
-                        node.Line,
-                        node.Column);
+                        PefDiagnosticKind.WrongType,
+                        idPath,
+                        "'id' must be text, found " + Describe(idNode) + "; the " + KindName(kind) + " is dropped.",
+                        idNode.Line,
+                        idNode.Column);
                     entity.Dropped = true;
+                }
+                else if (!PefKeyGrammar.TryParseGuid(idNode.AsText, out var guid))
+                {
+                    Recover(
+                        PefDiagnosticKind.BadGuid,
+                        idPath,
+                        "The id '" + idNode.AsText + "' is not a GUID; the " + KindName(kind) + " is dropped.",
+                        idNode.Line,
+                        idNode.Column);
+                    entity.Dropped = true;
+                }
+                else
+                {
+                    entity.Guid = guid;
                 }
             }
 
             private void ReadName(PefNode node, PefEntityKind kind, string path, PefRawEntity entity)
             {
-                var namePath = PefPath.Key(path, "name");
+                var namePath = Field(path, "name");
                 var required = NameIsRequired(kind);
 
                 if (node.TryGet("name", out var nameNode))
@@ -713,7 +733,7 @@ namespace VRBuilder.Core.Serialization.Pef
 
                 Recover(
                     PefDiagnosticKind.WrongType,
-                    PefPath.Key(path, key),
+                    Field(path, key),
                     "'" + key + "' must be text, found " + Describe(value) + "; it is treated as absent.",
                     value.Line,
                     value.Column);
@@ -722,7 +742,7 @@ namespace VRBuilder.Core.Serialization.Pef
 
             private string ReadType(PefNode node, PefEntityKind kind, string path, PefRawEntity entity)
             {
-                var typePath = PefPath.Key(path, "type");
+                var typePath = Field(path, "type");
                 if (!node.TryGet("type", out var typeNode))
                 {
                     Recover(
@@ -752,7 +772,7 @@ namespace VRBuilder.Core.Serialization.Pef
 
             private PefNode ReadParams(PefNode node, string path)
             {
-                var paramsPath = PefPath.Key(path, "params");
+                var paramsPath = Field(path, "params");
                 if (!node.TryGet("params", out var value))
                 {
                     return PefNode.Mapping();
@@ -782,7 +802,7 @@ namespace VRBuilder.Core.Serialization.Pef
                     return;
                 }
 
-                var listPath = PefPath.Key(path, key);
+                var listPath = Field(path, key);
                 if (list.Kind != PefNodeKind.Sequence)
                 {
                     Recover(
@@ -840,7 +860,7 @@ namespace VRBuilder.Core.Serialization.Pef
                     return;
                 }
 
-                var listPath = PefPath.Key(path, "unlock");
+                var listPath = Field(path, "unlock");
                 if (list.Kind != PefNodeKind.Sequence)
                 {
                     Recover(
@@ -889,16 +909,12 @@ namespace VRBuilder.Core.Serialization.Pef
                     {
                         entity.Unlock.Add(entry);
                     }
-                    else
-                    {
-                        lossy = true;
-                    }
                 }
             }
 
             private bool ReadTextList(PefNode owner, string key, string ownerPath, List<string> target)
             {
-                var keyPath = PefPath.Key(ownerPath, key);
+                var keyPath = Field(ownerPath, key);
                 if (!owner.TryGet(key, out var list))
                 {
                     Recover(
@@ -1039,7 +1055,7 @@ namespace VRBuilder.Core.Serialization.Pef
                     {
                         Recover(
                             PefDiagnosticKind.SlugNotInTable,
-                            entity.Path,
+                            Field(entity.Path, "slug"),
                             "The slug '" + entity.Slug + "' has no entry in the ids table of this file; the " + KindName(entity.Kind) + " is dropped.",
                             entity.Line,
                             entity.Column);

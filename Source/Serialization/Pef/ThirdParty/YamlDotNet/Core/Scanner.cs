@@ -337,6 +337,15 @@ namespace VRBuilder.Core.Serialization.Pef.ThirdParty.YamlDotNet.Core
                 throw new SyntaxErrorException(cursor.Mark(), cursor.Mark(), "A tab character cannot be used as indentation here.");
             }
 
+            // VRB patch (C, D): the flags describe the previous token only. This token ends them, so each dispatch below
+            // sees what came before it, and a token that is not a quoted scalar or a flow collection leaves them clear.
+            var afterFlowScalar = flowScalarFetched;
+            var afterFlowCollectionEnd = flowCollectionFetched;
+            var afterFlowCollectionStart = startFlowCollectionFetched;
+            flowScalarFetched = false;
+            flowCollectionFetched = false;
+            startFlowCollectionFetched = false;
+
             // Remove obsolete potential simple keys.
 
             StaleSimpleKeys();
@@ -455,10 +464,11 @@ namespace VRBuilder.Core.Serialization.Pef.ThirdParty.YamlDotNet.Core
             // Is it the value indicator?
             if (analyzer.Check(':') &&
                 (flowLevel > 0 || analyzer.IsWhiteBreakOrZero(1)) &&
-                (!(simpleKeyAllowed && flowLevel > 0) || (flowLevel > 0 && analyzer.IsWhiteBreakOrZero(1)) || (simpleKeys.Peek().IsPossible && simpleKeys.Peek().InFlowMapping)) && // VRB patch: a key of a flow mapping may span lines
-                !(flowScalarFetched && analyzer.Check(':', 1)))
+                (!(simpleKeyAllowed && flowLevel > 0) || (flowLevel > 0 && analyzer.IsWhiteBreakOrZero(1)) || (simpleKeys.Peek().IsPossible && simpleKeys.Peek().InFlowMapping))) // VRB patch: a key of a flow mapping may span lines
             {
-                if (analyzer.IsWhiteBreakOrZero(1) || analyzer.Check(",[]{}", 1) || flowScalarFetched || flowCollectionFetched || startFlowCollectionFetched)
+                // VRB patch (F2): after a JSON-like node (quoted scalar or flow collection) a ':' is always the value indicator, so
+                // "a"::? is "a" with the value ":?" (c-ns-flow-map-adjacent-value, [149]). The second ':' is then plain text.
+                if (analyzer.IsWhiteBreakOrZero(1) || analyzer.Check(",[]{}", 1) || afterFlowScalar || afterFlowCollectionEnd || afterFlowCollectionStart)
                 {
                     FetchValue();
                     return;
@@ -556,21 +566,14 @@ namespace VRBuilder.Core.Serialization.Pef.ThirdParty.YamlDotNet.Core
                     tokens.Enqueue(new Error("While scanning plain scalar, found a comment between adjacent scalars.", startMark, startMark));
                 }
 
-                if (flowScalarFetched || flowCollectionFetched && !startFlowCollectionFetched)
+                // VRB patch (D): a ':' here is text. After a flow collection it used to be skipped as a separator, so "- [a]" then
+                // "- :b" read "b". A ':' after a JSON-like node in flow is a value indicator (see FetchNextToken), so only
+                // text after a quoted scalar is refused.
+                if (afterFlowScalar)
                 {
-                    if (analyzer.Check(':'))
-                    {
-                        Skip();
-                    }
-                    else if (flowScalarFetched)
-                    {
-                        throw new SyntaxErrorException(cursor.Mark(), cursor.Mark(), "A plain scalar cannot follow a quoted scalar without a separator.");
-                    }
+                    throw new SyntaxErrorException(cursor.Mark(), cursor.Mark(), "A plain scalar cannot follow a quoted scalar without a separator.");
                 }
 
-                flowScalarFetched = false;
-                flowCollectionFetched = false;
-                startFlowCollectionFetched = false;
                 plainScalarFollowedByComment = false;
 
                 FetchPlainScalar();
@@ -753,8 +756,10 @@ namespace VRBuilder.Core.Serialization.Pef.ThirdParty.YamlDotNet.Core
                     // We have find a token.
                     // VRB patch: the line has content from here on, so a tab is no longer indentation.
 
-                    // VRB patch: a flow continuation line must be indented past the block that holds the collection (W8).
-                    if (flowLevel > 0 && !lineHasContent && indent >= 0 && cursor.LineOffset <= indent)
+                    // VRB patch: a flow continuation line must be indented past the block that holds the collection (W8, reversed by W13):
+                    // only a closing ']' or '}' may stand at the block's indentation. Content there, and any closer further left, is refused.
+                    if (flowLevel > 0 && !lineHasContent && indent >= 0 && cursor.LineOffset <= indent
+                        && !(cursor.LineOffset == indent && (analyzer.Check(']') || analyzer.Check('}'))))
                     {
                         throw new SyntaxErrorException(cursor.Mark(), cursor.Mark(), "A continuation line of a flow collection must be indented more than the block that holds it: add spaces.");
                     }
@@ -1998,7 +2003,12 @@ namespace VRBuilder.Core.Serialization.Pef.ThirdParty.YamlDotNet.Core
                     throw new SyntaxErrorException(start, cursor.Mark(), "While scanning a quoted scalar, found unexpected end of stream.");
                 }
 
-                if (hasLeadingBlanks && indent >= cursor.LineOffset)
+                // VRB patch (W13): the closing quote may stand at the block's indentation. Content there is still refused, and so
+                // is an escaped single quote ('') at that column, which is content.
+                var closesAtBlockIndent = cursor.LineOffset == indent
+                    && analyzer.Check(isSingleQuoted ? '\'' : '"')
+                    && !(isSingleQuoted && analyzer.Check('\'', 1));
+                if (hasLeadingBlanks && indent >= cursor.LineOffset && !closesAtBlockIndent)
                 {
                     throw new SyntaxErrorException(start, cursor.Mark(), "While scanning a multi-line double-quoted scalar, found wrong indentation.");
                 }
