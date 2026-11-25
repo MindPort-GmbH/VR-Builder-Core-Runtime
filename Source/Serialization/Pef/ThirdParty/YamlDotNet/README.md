@@ -43,17 +43,19 @@ Every local change is marked in code with `VRB patch:`. The list:
 18. `Core/Scanner.cs`, `FetchFlowEntry`: a ',' resets `flowCollectionFetched` and `flowScalarFetched`. Before, `[[a],:"a"]` skipped the ':' as the separator of a JSON-like key and read `"a"`; now `:"a"` is plain text (ns-plain-first, a plain-safe character after ':').
 19. `Core/Scanner.cs`, `RemoveAllSimpleKeys` (used by `FetchStreamEnd` and `FetchDocumentIndicator`): a stream or document marker ends the possible simple keys of every flow level, not only the innermost. `FetchMoreTokens` and `FetchNextToken` fetch nothing after STREAM-END. Before, `k: {[` kept an outer flow-mapping key possible and the token queue grew without end (B1).
 20. `Core/Scanner.cs`, `IncreaseFlowLevel`: a flow collection deeper than `PefLimits.MaxDepth` (128) throws one `SyntaxErrorException` before anything is pushed. Before, the walk over all simple keys on every token made 32 KB of nested `{` quadratic (B2).
+21. `Core/Parser.cs`, `ParseFlowMappingKey` and `ParseFlowMappingValue`: entries of a flow mapping are separated by ',' only (ns-s-flow-map-entries). In `ParseFlowMappingKey`, a token other than ',' or '}' between entries is one `SemanticErrorException`. In `ParseFlowMappingValue`, after a key, a token other than ':', ',' or '}' is one `SemanticErrorException`. Before, `{"a" "b"}` read "b" as the value of "a", and `{a: [1] b: 2}` accepted "b" as a key. The scalar branch that gave that value is removed.
 
 Checked and not patched: lone surrogate escapes, NUL and other control escapes, and the 1024-unit implicit-key limit already behave as the plan requires.
 
 ## Known limits
 
 - Intended refusals of the literal YAML 1.2.2 indentation (W8): a closing bracket, brace or quote of a flow or quoted value inside a block must be indented more than the block (`k: [<LF> a<LF>]` and `k: 'a<LF>'` are Syntax; `k: [<LF> a<LF> ]` is valid).
-- Intended: a tab-only line inside a multi-line plain scalar that continues is refused (YAML 1.2.2); a tab-only line after a value is blank.
-- `[%""]`, `[|]` and `[>]` are accepted as plain text.
+- Intended: a tab-only line inside a multi-line plain or quoted scalar that continues is refused (YAML 1.2.2); a tab-only line after a value is blank.
+- Indicator characters that cannot start a plain scalar (also `[@...]`) are accepted as text in flow. This covers `[%""]`, `[|]` and `[>]`.
 - `? a<LF> : b` is refused. Whether the grammar allows the space before the value indicator here is not settled; it is kept as refused.
 - A double colon after a quoted key, as in `["a"::?<LF> ]`, is refused.
 - `{: a}` and `[: b]` are refused with a general message, not one that names the empty key.
+- After a missing ':' in `{? [a] b}` only the missing separator is reported, not the complex key.
 - Several errors are reported for one breach in `?<LF>: v` (three null errors instead of one), `[?]`, `{?}` and `? [~]`. Each is a correct refusal; the count is not minimised.
 - Parser failures that follow a directive or character error are shown only after that error is fixed.
 - At most 1000 `Syntax` errors are reported per file, then one notice that more were left out (W5).

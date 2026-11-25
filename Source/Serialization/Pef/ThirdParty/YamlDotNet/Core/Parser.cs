@@ -1006,8 +1006,9 @@ namespace VRBuilder.Core.Serialization.Pef.ThirdParty.YamlDotNet.Core
                         Skip();
                         current = GetCurrentToken();
                     }
-                    else if (!(current is Scalar))
+                    else
                     {
+                        // VRB patch: a scalar is refused here too. Entries are separated by ',' only (ns-s-flow-map-entries).
                         throw new SemanticErrorException(current?.Start ?? Mark.Empty, current?.End ?? Mark.Empty, "While parsing a flow mapping,  did not find expected ',' or '}'.");
                     }
                 }
@@ -1053,6 +1054,14 @@ namespace VRBuilder.Core.Serialization.Pef.ThirdParty.YamlDotNet.Core
         private ParsingEvent ParseFlowMappingValue(bool isEmpty)
         {
             var current = GetCurrentToken();
+
+            // VRB patch: a key that is not followed by ':' has no value, so only ',' or '}' may follow it. A scalar here is
+            // a missing ':' or ',' (`{"a" "b"}`), which the vendored parser used to take as the value.
+            if (!isEmpty && !(current is Value || current is FlowEntry || current is FlowMappingEnd))
+            {
+                throw new SemanticErrorException(current?.Start ?? Mark.Empty, current?.End ?? Mark.Empty, "While parsing a flow mapping, did not find expected ',' or ':'.");
+            }
+
             if (!isEmpty && current is Value)
             {
                 Skip();
@@ -1065,12 +1074,6 @@ namespace VRBuilder.Core.Serialization.Pef.ThirdParty.YamlDotNet.Core
             }
 
             state = ParserState.FlowMappingKey;
-
-            if (!isEmpty && current is Scalar scalar)
-            {
-                Skip();
-                return new Events.Scalar(AnchorName.Empty, TagName.Empty, scalar.Value, scalar.Style, false, false, current.Start, scalar.End);
-            }
 
             return ProcessEmptyScalar(current?.Start ?? Mark.Empty);
         }
