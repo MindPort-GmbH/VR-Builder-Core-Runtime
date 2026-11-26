@@ -1025,6 +1025,7 @@ namespace VRBuilder.Core.Serialization.Pef
                 set.ThrowIfMalformed();
 
                 var current = CurrentValues(data, set, guid);
+                PefMemberValues.ReportSkipped(set, data, guid.ToString("D"), context);
                 var result = PefNode.Mapping();
 
                 if (!record.TryGetParameters(guid, out var kept))

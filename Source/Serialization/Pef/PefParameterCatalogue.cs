@@ -85,6 +85,45 @@ namespace VRBuilder.Core.Serialization.Pef
     }
 
     /// <summary>
+    /// A non-public data member of a data class. It is not a parameter and its value is not written; a save reports it when it holds a value.
+    /// </summary>
+    internal sealed class PefSkippedMember
+    {
+        private readonly Func<object, object> getter;
+
+        /// <summary>
+        /// Creates the skipped member.
+        /// </summary>
+        /// <param name="name">The member name, for the path of the report.</param>
+        /// <param name="member">The member as <c>Type.Member</c>, for the message.</param>
+        /// <param name="getter">Reads the member, or null when it cannot be read; an unreadable member always counts as holding a value.</param>
+        public PefSkippedMember(string name, string member, Func<object, object> getter)
+        {
+            Name = name;
+            Member = member;
+            this.getter = getter;
+        }
+
+        /// <summary>
+        /// The member name.
+        /// </summary>
+        public string Name { get; }
+
+        /// <summary>
+        /// The member as <c>Type.Member</c>.
+        /// </summary>
+        public string Member { get; }
+
+        /// <summary>
+        /// True when the instance holds a value in the member (or the member cannot be read).
+        /// </summary>
+        public bool Holds(object target)
+        {
+            return getter == null || getter(target) != null;
+        }
+    }
+
+    /// <summary>
     /// The parameters of one data class, in parameter order, and the members that cannot be parameters (plan W32).
     /// </summary>
     internal sealed class PefParameterSet
@@ -94,12 +133,19 @@ namespace VRBuilder.Core.Serialization.Pef
         /// <summary>
         /// Creates the set.
         /// </summary>
-        public PefParameterSet(IReadOnlyList<PefParameterMember> members, IReadOnlyList<PefMappingException> errors)
+        public PefParameterSet(IReadOnlyList<PefParameterMember> members, IReadOnlyList<PefMappingException> errors, IReadOnlyList<PefSkippedMember> skipped = null)
         {
             Members = members;
             Errors = errors;
+            Skipped = skipped ?? new List<PefSkippedMember>().AsReadOnly();
             byName = members.ToDictionary(member => member.Name, StringComparer.Ordinal);
         }
+
+        /// <summary>
+        /// Data members that are not public, so they are not parameters. The pef form does not hold them: a save reports each one whose value is
+        /// not null (plan R18, W38e), it is never dropped silently.
+        /// </summary>
+        public IReadOnlyList<PefSkippedMember> Skipped { get; }
 
         /// <summary>
         /// The parameters in order: base class first, then within a class the fields before the properties, each in metadata order (plan W38b).
@@ -240,7 +286,47 @@ namespace VRBuilder.Core.Serialization.Pef
                     declaring == typeof(ResourceAudio) && info.Name == "ResourcesPath" && valueType == typeof(string)));
             }
 
-            return new PefParameterSet(members, errors);
+            return new PefParameterSet(members, errors, SkippedMembers(type));
+        }
+
+        /// <summary>
+        /// The non-public <c>[DataMember]</c> fields and properties of the hierarchy. Ignored, obsolete and public members are not among them.
+        /// </summary>
+        private static List<PefSkippedMember> SkippedMembers(Type type)
+        {
+            var skipped = new List<PefSkippedMember>();
+            var flags = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.DeclaredOnly;
+            foreach (var declaring in Hierarchy(type))
+            {
+                var infos = new List<MemberInfo>();
+                infos.AddRange(declaring.GetProperties(flags).Where(property => property.GetAccessors(false).Length == 0));
+                infos.AddRange(declaring.GetFields(flags).Where(field => !field.IsPublic));
+                foreach (var info in infos)
+                {
+                    if (info.GetCustomAttribute<DataMemberAttribute>(false) == null
+                        || info.GetCustomAttribute<IgnoreDataMemberAttribute>(false) != null
+                        || info.GetCustomAttribute<ObsoleteAttribute>(false) != null)
+                    {
+                        continue;
+                    }
+
+                    skipped.Add(new PefSkippedMember(info.Name, declaring.Name + "." + info.Name, SkippedGetter(info)));
+                }
+            }
+
+            return skipped;
+        }
+
+        private static Func<object, object> SkippedGetter(MemberInfo info)
+        {
+            if (info is PropertyInfo property)
+            {
+                var getter = property.GetGetMethod(true);
+                return getter == null ? (Func<object, object>)null : target => getter.Invoke(target, null);
+            }
+
+            var field = (FieldInfo)info;
+            return target => field.GetValue(target);
         }
 
         /// <summary>

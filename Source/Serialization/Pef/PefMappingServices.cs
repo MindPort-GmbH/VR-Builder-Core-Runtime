@@ -11,6 +11,22 @@ namespace VRBuilder.Core.Serialization.Pef
     internal static class PefMemberValues
     {
         /// <summary>
+        /// Reports each non-public data member that holds a value: the pef form does not hold it, so it is left out and reported lossy (plan R18,
+        /// W38e). Called once per written instance, never for a fresh default instance.
+        /// </summary>
+        public static void ReportSkipped(PefParameterSet set, object value, string path, PefValueContext context)
+        {
+            foreach (var skipped in set.Skipped)
+            {
+                if (skipped.Holds(value))
+                {
+                    context.ReportLossy(
+                        skipped.Member + " is not public, so the pef form does not hold it; its value is left out.", path + "/" + skipped.Name);
+                }
+            }
+        }
+
+        /// <summary>
         /// Writes a non-null member value. A Unity asset (a <c>UnityEngine.Object</c>, such as a clip) has no pef form that holds it (plan R18,
         /// W38e): it is reported as lossy and left out, never written as an empty mapping and never failing the save.
         /// </summary>
@@ -75,6 +91,7 @@ namespace VRBuilder.Core.Serialization.Pef
                 }
             }
 
+            PefMemberValues.ReportSkipped(set, value, path, context);
             return node;
         }
 
