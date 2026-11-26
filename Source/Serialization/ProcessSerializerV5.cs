@@ -1,0 +1,195 @@
+// Copyright (c) 2013-2019 Innoactive GmbH
+// Licensed under the Apache License, Version 2.0
+// Modifications copyright (c) 2021-2026 MindPort GmbH
+
+using System;
+using System.IO;
+using System.Linq;
+using System.Runtime.CompilerServices;
+using UnityEngine;
+using VRBuilder.Core.IO;
+using VRBuilder.Core.Serialization.Pef;
+using VRBuilder.Core.Settings;
+
+namespace VRBuilder.Core.Serialization
+{
+    /// <summary>
+    /// Serializer of processes in the pef YAML format (spec "Process exchange format", version 2). A process is read from pef text, or from a v1 to v4
+    /// JSON file when the first byte of the input is <c>{</c>; a process is written as pef, in canonical form. Entities other than processes (steps,
+    /// chapters, manifests) still go through the V4 JSON serializer, which this serializer does not change.
+    /// </summary>
+    public class ProcessSerializerV5 : IProcessSerializer
+    {
+        /// <summary>
+        /// The plain file name the root of a process is read and written under. The name is used in diagnostics only.
+        /// </summary>
+        private const string RootFileName = "process.mech.yaml";
+
+        private static readonly Lazy<ProcessTypeRegistry> SharedRegistry = new Lazy<ProcessTypeRegistry>(ProcessTypeRegistry.FromLoadedAssemblies);
+
+        /// <summary>
+        /// The form records of the processes read from pef text, by process (spec 13.3). A save of such a process writes it in the form it was read in,
+        /// so a load followed by a save without a change gives the same text (spec 13.6). The record of a save is kept for the next save.
+        /// </summary>
+        private static readonly ConditionalWeakTable<IProcess, PefFormRecord> Forms = new ConditionalWeakTable<IProcess, PefFormRecord>();
+
+        private readonly ProcessTypeRegistry registry;
+        private readonly Func<Guid, bool> isGroup;
+        private readonly NewtonsoftJsonProcessSerializerV4 jsonSerializer = new NewtonsoftJsonProcessSerializerV4();
+
+        /// <summary>
+        /// Creates the serializer with the type keys of the loaded assemblies and the scene's object groups.
+        /// </summary>
+        public ProcessSerializerV5() : this(null, null)
+        {
+        }
+
+        /// <summary>
+        /// Creates the serializer with the given registry and group test.
+        /// </summary>
+        /// <param name="registry">The type keys. Null means the keys of the loaded assemblies.</param>
+        /// <param name="isGroup">Tells whether a GUID of an unlock entry names a group. Null means the scene's groups.</param>
+        internal ProcessSerializerV5(ProcessTypeRegistry registry, Func<Guid, bool> isGroup)
+        {
+            this.registry = registry;
+            this.isGroup = isGroup ?? (guid => SceneObjectGroups.Instance.GroupExists(guid));
+        }
+
+        /// <inheritdoc/>
+        public string Name { get; } = "YAML Importer v5";
+
+        /// <inheritdoc/>
+        public string FileFormat { get; } = "yaml";
+
+        private ProcessTypeRegistry Registry => registry ?? SharedRegistry.Value;
+
+        /// <inheritdoc/>
+        public IProcess ProcessFromByteArray(byte[] data)
+        {
+            if (IsJsonObject(data))
+            {
+                return PefJsonImport.Import(data, message => Debug.LogWarning(message));
+            }
+
+            // Strict: the runtime loads a process only when it has no error (spec 14.2). The editor reads leniently through its own loader.
+            PefReadResult read = PefProcessReader.Read(RootFileName, data, name => (byte[])null, PefReadMode.Strict);
+            if (read.HasErrors)
+            {
+                throw new InvalidDataException("The process does not load:" + Environment.NewLine
+                    + string.Join(Environment.NewLine, read.Diagnostics.Where(diagnostic => diagnostic.IsError).Select(diagnostic => diagnostic.ToString())));
+            }
+
+            PefMappingImport import = PefProcessMapper.ToProcess(read.Document, read.FormRecord, Registry, null, isGroup);
+            if (import.Process == null)
+            {
+                throw new InvalidDataException("The process does not load:" + Environment.NewLine
+                    + string.Join(Environment.NewLine, import.Failures.Select(failure => failure.ToString())));
+            }
+
+            foreach (PefMessage placeholder in import.Placeholders)
+            {
+                Debug.LogWarning(placeholder.ToString());
+            }
+
+            if (import.Form != null)
+            {
+                Remember(import.Process, import.Form);
+            }
+
+            return import.Process;
+        }
+
+        /// <inheritdoc/>
+        public byte[] ProcessToByteArray(IProcess target)
+        {
+            Forms.TryGetValue(target, out PefFormRecord form);
+            PefMappingExport export = PefProcessMapper.ToDocument(target, Registry, null, form);
+            foreach (PefMessage message in export.Messages)
+            {
+                Debug.LogWarning(message.ToString());
+            }
+
+            PefWriteResult written = PefProcessWriter.Write(export.Document, export.Form, RootFileName);
+            if (export.Form != null)
+            {
+                Remember(target, export.Form);
+            }
+
+            return written.Files[written.RootFileName];
+        }
+
+        private static void Remember(IProcess process, PefFormRecord form)
+        {
+            Forms.Remove(process);
+            Forms.Add(process, form);
+        }
+
+        /// <summary>
+        /// True when the first byte after an optional UTF-8 byte order mark and white space is <c>{</c>, which is how a JSON process starts.
+        /// </summary>
+        private static bool IsJsonObject(byte[] data)
+        {
+            int index = data.Length >= 3 && data[0] == 0xEF && data[1] == 0xBB && data[2] == 0xBF ? 3 : 0;
+            for (; index < data.Length; index++)
+            {
+                byte value = data[index];
+                if (value == ' ' || value == '\t' || value == '\r' || value == '\n')
+                {
+                    continue;
+                }
+
+                return value == (byte)'{';
+            }
+
+            return false;
+        }
+
+        /// <inheritdoc/>
+        public byte[] EntityToByteArray(IEntity entity)
+        {
+            return jsonSerializer.EntityToByteArray(entity);
+        }
+
+        /// <inheritdoc/>
+        public IEntity EntityFromByteArray(byte[] data)
+        {
+            return jsonSerializer.EntityFromByteArray(data);
+        }
+
+        /// <inheritdoc/>
+        public byte[] ChapterToByteArray(IChapter chapter)
+        {
+            return jsonSerializer.ChapterToByteArray(chapter);
+        }
+
+        /// <inheritdoc/>
+        public IChapter ChapterFromByteArray(byte[] data)
+        {
+            return jsonSerializer.ChapterFromByteArray(data);
+        }
+
+        /// <inheritdoc/>
+        public byte[] StepToByteArray(IStep step)
+        {
+            return jsonSerializer.StepToByteArray(step);
+        }
+
+        /// <inheritdoc/>
+        public IStep StepFromByteArray(byte[] data)
+        {
+            return jsonSerializer.StepFromByteArray(data);
+        }
+
+        /// <inheritdoc/>
+        public byte[] ManifestToByteArray(IProcessAssetManifest manifest)
+        {
+            return jsonSerializer.ManifestToByteArray(manifest);
+        }
+
+        /// <inheritdoc/>
+        public IProcessAssetManifest ManifestFromByteArray(byte[] data)
+        {
+            return jsonSerializer.ManifestFromByteArray(data);
+        }
+    }
+}
