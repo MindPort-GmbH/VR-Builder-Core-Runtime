@@ -1337,13 +1337,39 @@ namespace VRBuilder.Core.Serialization.Pef
             /// Creates a behaviour or a condition. A type key the registry does not know, a key of another kind, a forced entity and a type that
             /// cannot be created give a placeholder (plan 11.2, R16). A malformed parameter declaration of a known type is a failure (a fault in the
             /// type, not in the file).
+            /// A placeholder whose key is <c>[Unmapped]</c> and whose parameters hold the original type name converts back when that type is
+            /// installed as a keyed type of this kind (plan B5, W43). The original name must name exactly one installed keyed type; several give a
+            /// placeholder with code <c>AmbiguousType</c>. The conversion uses the real key and the parameters without the reserved one.
             /// </summary>
             private IEntity CreateOwned<T>(PefEntity entity, string key, string name, PefNode raw, Func<string, IEntity> placeholderFor)
                 where T : class, IEntity
             {
                 if (!registry.TryGetType(key, out var type))
                 {
-                    return Keep(entity, name, raw, placeholderFor(key), "UnknownType", "the key is not a type key the registry knows.");
+                    var original = OriginalTypeName(key, raw);
+                    if (original == null)
+                    {
+                        return Keep(entity, name, raw, placeholderFor(key), "UnknownType", "the key is not a type key the registry knows.");
+                    }
+
+                    var installed = InstalledTypesNamed(original);
+                    if (installed.Count == 0)
+                    {
+                        return Keep(entity, name, raw, placeholderFor(key), "UnknownType", "the key is not a type key the registry knows.");
+                    }
+
+                    if (installed.Count > 1)
+                    {
+                        return Keep(entity, name, raw, placeholderFor(key), "AmbiguousType",
+                            "the original type " + original + " names " + installed.Count + " installed types, so the key cannot be resolved.");
+                    }
+
+                    type = installed[0];
+                    if (!typeof(T).IsAssignableFrom(type))
+                    {
+                        return Keep(entity, name, raw, placeholderFor(key), "WrongKind",
+                            "the original type " + original + " is " + type.FullName + ", which is not a " + typeof(T).Name + ".");
+                    }
                 }
 
                 if (!typeof(T).IsAssignableFrom(type))
@@ -1382,6 +1408,64 @@ namespace VRBuilder.Core.Serialization.Pef
                 Shared.Restore(owned, entity.Guid);
                 Shared.SetName(data, name ?? "");
                 return owned;
+            }
+
+            /// <summary>
+            /// The original type name a placeholder holds in its reserved parameter (plan B5), or null when the key is not a placeholder key or
+            /// the parameter is missing or empty.
+            /// </summary>
+            private static string OriginalTypeName(string key, PefNode raw)
+            {
+                if (!PefUnmappedTypeKey.IsUnmappedKey(key) || raw == null || !raw.TryGet(PefUnmappedTypeKey.OriginalTypeParameter, out var node)
+                    || node.Kind != PefNodeKind.Text || string.IsNullOrWhiteSpace(node.AsText))
+                {
+                    return null;
+                }
+
+                return node.AsText.Trim();
+            }
+
+            /// <summary>
+            /// The installed keyed types a placeholder's original type name names (plan B5). A name that resolves to a loaded type gives that
+            /// type; otherwise every keyed type with the same full name, without assembly, is a candidate. Types without a key are not installed
+            /// for this purpose, because a save could not write their key.
+            /// </summary>
+            private List<Type> InstalledTypesNamed(string original)
+            {
+                Type exact = null;
+                try
+                {
+                    exact = Type.GetType(original, false);
+                }
+                catch (Exception)
+                {
+                    // A name the runtime cannot parse or load names no type here.
+                    exact = null;
+                }
+
+                if (exact != null)
+                {
+                    return registry.TryGetKey(exact, out _) ? new List<Type> { exact } : new List<Type>();
+                }
+
+                return registry.KeyedTypesNamed(PefUnmappedTypeKey.WithoutAssembly(original)).ToList();
+            }
+
+            /// <summary>
+            /// The parameters of a placeholder that converted back without the reserved original type name (plan B5). Other keys keep their order.
+            /// </summary>
+            private static PefNode WithoutOriginalType(PefNode raw)
+            {
+                var result = PefNode.Mapping();
+                for (var i = 0; i < raw.Count; i++)
+                {
+                    if (raw.Keys[i] != PefUnmappedTypeKey.OriginalTypeParameter)
+                    {
+                        result.Add(raw.Keys[i], raw.ValueAt(i));
+                    }
+                }
+
+                return result;
             }
 
             /// <summary>
@@ -1616,7 +1700,9 @@ namespace VRBuilder.Core.Serialization.Pef
                 var data = ((IDataOwner)owner).Data;
                 var set = PefParameterCatalogue.Of(data.GetType());
                 var raw = entity is PefBehavior behavior ? behavior.Params : ((PefCondition)entity).Params;
-                record.SetParameters(entity.Guid, raw);
+                var typeKey = entity is PefBehavior behaviorEntity ? behaviorEntity.Type : ((PefCondition)entity).Type;
+                // A placeholder that converted back (plan B5) keeps no reserved original type name: the real type has no such parameter.
+                record.SetParameters(entity.Guid, PefUnmappedTypeKey.IsUnmappedKey(typeKey) ? WithoutOriginalType(raw) : raw);
 
                 for (var i = 0; i < raw.Count; i++)
                 {

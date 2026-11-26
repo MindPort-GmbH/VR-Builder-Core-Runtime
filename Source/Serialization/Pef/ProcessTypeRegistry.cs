@@ -171,6 +171,16 @@ namespace VRBuilder.Core.Serialization.Pef
             return keysByType.TryGetValue(type, out key);
         }
 
+        /// <summary>
+        /// The keyed types whose full name, without assembly, is the given name (plan B5). Several types of one name are possible in
+        /// different assemblies; the caller decides what that means.
+        /// </summary>
+        /// <param name="fullName">A type's full name without its assembly.</param>
+        internal IReadOnlyList<Type> KeyedTypesNamed(string fullName)
+        {
+            return keysByType.Keys.Where(type => type.FullName == fullName).ToList().AsReadOnly();
+        }
+
         private static IEnumerable<Type> LoadSource(ProcessTypeSource source, List<ProcessTypeRegistrySkippedSource> skipped)
         {
             List<Type> loaded;

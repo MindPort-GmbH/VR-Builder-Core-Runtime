@@ -91,9 +91,19 @@ namespace VRBuilder.Core.Serialization.Pef
         }
 
         /// <summary>
-        /// The type name without its assembly: the text before the first comma outside brackets.
+        /// Tells whether a type key is the key of a placeholder that a file gave with a type name (plan 11.2, B5): it starts with <c>[Unmapped]</c>.
         /// </summary>
-        private static string WithoutAssembly(string typeName)
+        /// <param name="key">The type key. May be null.</param>
+        public static bool IsUnmappedKey(string key)
+        {
+            return key != null && key.StartsWith("[" + Tag + "]", StringComparison.Ordinal);
+        }
+
+        /// <summary>
+        /// The type name without its assembly: the text before the first comma outside brackets. A name without an assembly is returned trimmed.
+        /// </summary>
+        /// <param name="typeName">A type name, as a file gives it, with or without its assembly.</param>
+        internal static string WithoutAssembly(string typeName)
         {
             int depth = 0;
             for (int i = 0; i < typeName.Length; i++)
