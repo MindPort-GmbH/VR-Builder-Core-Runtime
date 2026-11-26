@@ -46,18 +46,20 @@ namespace VRBuilder.Core.Serialization.Pef
 
     /// <summary>
     /// The result of reading a document into a process: the process when every entity could be loaded (null otherwise), the form record to keep
-    /// for the next save, and one failure per entity that could not be loaded, collected (plan task 3.4; placeholders come in task 5).
+    /// for the next save, one failure per entity that could not be loaded, and one placeholder message per behaviour or condition that was kept
+    /// as a <see cref="FallbackBehavior"/> or <see cref="FallbackCondition"/> (plan 11.2, W31a). A placeholder is not a failure.
     /// </summary>
     internal sealed class PefMappingImport
     {
         /// <summary>
         /// Creates the result.
         /// </summary>
-        public PefMappingImport(IProcess process, PefFormRecord form, IReadOnlyList<PefMessage> failures)
+        public PefMappingImport(IProcess process, PefFormRecord form, IReadOnlyList<PefMessage> failures, IReadOnlyList<PefMessage> placeholders)
         {
             Process = process;
             Form = form;
             Failures = failures;
+            Placeholders = placeholders ?? new List<PefMessage>().AsReadOnly();
         }
 
         /// <summary>
@@ -74,6 +76,12 @@ namespace VRBuilder.Core.Serialization.Pef
         /// One failure per entity that could not be loaded. Each names the entity, its type key or member, and the code.
         /// </summary>
         public IReadOnlyList<PefMessage> Failures { get; }
+
+        /// <summary>
+        /// One message per placeholder: the entity GUID is the path, the code names why the entity was kept as a placeholder (for example
+        /// <c>UnknownType</c>, <c>WrongKind</c>, <c>BadValue</c>, <c>BadChapter</c>, <c>BadChildren</c>).
+        /// </summary>
+        public IReadOnlyList<PefMessage> Placeholders { get; }
     }
 
     /// <summary>
@@ -109,8 +117,10 @@ namespace VRBuilder.Core.Serialization.Pef
         }
 
         /// <summary>
-        /// Reads a document into a process. Every entity that cannot be loaded is reported in <see cref="PefMappingImport.Failures"/>, and then
-        /// there is no process. Unlock entries whose property types are unknown are kept in the record and written back (plan 10.4).
+        /// Reads a document into a process. A behaviour or condition whose type key is unknown, or whose data its type cannot hold, is kept as a
+        /// placeholder and reported in <see cref="PefMappingImport.Placeholders"/> (plan 11.2, B3, B6, B7, R16). Every other entity that cannot be
+        /// loaded is reported in <see cref="PefMappingImport.Failures"/>, and then there is no process. Unlock entries whose property types are
+        /// unknown are kept in the record and written back (plan 10.4).
         /// </summary>
         /// <param name="document">The document, as the reader returns it.</param>
         /// <param name="form">The record the reader returned with it, or null.</param>
@@ -136,7 +146,24 @@ namespace VRBuilder.Core.Serialization.Pef
                 throw new ArgumentNullException(nameof(registry));
             }
 
-            return new Importer(registry, resources, form, isGroup).Import(document);
+            // A data failure of a known type (B3, B6, B7) is found while the process is wired. The import then runs again with that entity as a
+            // placeholder, so the result is always built from one consistent pass. Each run makes the set of forced entities grow, so it ends.
+            var forced = new Dictionary<Guid, Importer.Problem>();
+            while (true)
+            {
+                var importer = new Importer(registry, resources, form, isGroup, forced);
+                var result = importer.Import(document);
+                var fresh = importer.Rejected.Where(pair => !forced.ContainsKey(pair.Key)).ToList();
+                if (fresh.Count == 0)
+                {
+                    return result;
+                }
+
+                foreach (var pair in fresh)
+                {
+                    forced.Add(pair.Key, pair.Value);
+                }
+            }
         }
 
         /// <summary>
@@ -443,10 +470,21 @@ namespace VRBuilder.Core.Serialization.Pef
 
                             break;
                         case IBehavior behavior:
+                            // A placeholder carries the key of its file, and its parameters are plain nodes (no types to key).
+                            if (behavior is FallbackBehavior)
+                            {
+                                break;
+                            }
+
                             CheckKey(behavior.GetType(), keyless);
                             CollectValues(((IDataOwner)behavior).Data, keyless);
                             break;
                         case ICondition condition:
+                            if (condition is FallbackCondition)
+                            {
+                                break;
+                            }
+
                             CheckKey(condition.GetType(), keyless);
                             CollectValues(((IDataOwner)condition).Data, keyless);
                             break;
@@ -684,11 +722,13 @@ namespace VRBuilder.Core.Serialization.Pef
                     case IBehavior behavior:
                         {
                             var data = ((IDataOwner)behavior).Data;
+                            // A placeholder is written as the type it was read as, with the parameters the file has (plan 11.2).
+                            var placeholder = behavior as FallbackBehavior;
                             var pef = new PefBehavior(behavior.Id)
                             {
-                                Type = KeyFor(behavior.GetType()),
+                                Type = placeholder != null ? placeholder.TypeKey : KeyFor(behavior.GetType()),
                                 Name = Shared.NameOf(data),
-                                Params = BuildParams(data, behavior.Id, behavior.GetType())
+                                Params = placeholder != null ? PefNodeCopy.Clone(placeholder.Parameters) : BuildParams(data, behavior.Id, behavior.GetType())
                             };
 
                             var children = Shared.ChildrenOf(data);
@@ -700,11 +740,12 @@ namespace VRBuilder.Core.Serialization.Pef
                     case ICondition condition:
                         {
                             var data = ((IDataOwner)condition).Data;
+                            var placeholder = condition as FallbackCondition;
                             return new PefCondition(condition.Id)
                             {
-                                Type = KeyFor(condition.GetType()),
+                                Type = placeholder != null ? placeholder.TypeKey : KeyFor(condition.GetType()),
                                 Name = Shared.NameOf(data),
-                                Params = BuildParams(data, condition.Id, condition.GetType())
+                                Params = placeholder != null ? PefNodeCopy.Clone(placeholder.Parameters) : BuildParams(data, condition.Id, condition.GetType())
                             };
                         }
                 }
@@ -1110,7 +1151,9 @@ namespace VRBuilder.Core.Serialization.Pef
 
         /// <summary>
         /// The import of a document (plan "Mapping rules" in reverse: Identity, Links, Step, Unlock, Params, Children, Values). The objects are
-        /// created first, then wired, then their parameters are read, so that an entity reference finds its target whatever its place.
+        /// created first, then wired, then their parameters are read, so that an entity reference finds its target whatever its place. One run
+        /// builds one process. A known entity whose data its type cannot hold (plan B3, B6, B7) is rejected in the run; the caller then runs
+        /// again with that entity forced to be a placeholder (see <see cref="PefProcessMapper.ToProcess"/>).
         /// </summary>
         private sealed class Importer
         {
@@ -1118,17 +1161,47 @@ namespace VRBuilder.Core.Serialization.Pef
             private readonly IPefResourceLocator resources;
             private readonly PefFormRecord record;
             private readonly Func<Guid, bool> isGroup;
+            private readonly Dictionary<Guid, Problem> forced;
             private readonly List<PefMessage> failures = new List<PefMessage>();
+            private readonly List<PefMessage> placeholders = new List<PefMessage>();
+            private readonly Dictionary<Guid, Problem> rejected = new Dictionary<Guid, Problem>();
             private readonly Dictionary<Guid, IEntity> entities = new Dictionary<Guid, IEntity>();
             private readonly Dictionary<PefEntity, object> created = new Dictionary<PefEntity, object>();
             private PefValueContext context;
 
-            public Importer(ProcessTypeRegistry registry, IPefResourceLocator resources, PefFormRecord form, Func<Guid, bool> isGroup)
+            public Importer(
+                ProcessTypeRegistry registry,
+                IPefResourceLocator resources,
+                PefFormRecord form,
+                Func<Guid, bool> isGroup,
+                Dictionary<Guid, Problem> forced)
             {
                 this.registry = registry;
                 this.resources = resources;
                 this.isGroup = isGroup;
+                this.forced = forced;
                 record = form == null ? new PefFormRecord() : form.Clone();
+            }
+
+            /// <summary>
+            /// The known entities whose data failed in this run, with the reason. Empty when the run built the process.
+            /// </summary>
+            public IReadOnlyDictionary<Guid, Problem> Rejected => rejected;
+
+            /// <summary>
+            /// Why an entity is kept as a placeholder: a short code and the text of the reason.
+            /// </summary>
+            public sealed class Problem
+            {
+                public Problem(string code, string detail)
+                {
+                    Code = code;
+                    Detail = detail;
+                }
+
+                public string Code { get; }
+
+                public string Detail { get; }
             }
 
             public PefMappingImport Import(PefDocument document)
@@ -1136,7 +1209,7 @@ namespace VRBuilder.Core.Serialization.Pef
                 if (document.Process == null)
                 {
                     failures.Add(new PefMessage("NoProcess", "The document holds no process, so there is nothing to load.", null, null));
-                    return new PefMappingImport(null, record, failures.AsReadOnly());
+                    return new PefMappingImport(null, record, failures.AsReadOnly(), placeholders.AsReadOnly());
                 }
 
                 ReportUnplaced(document);
@@ -1186,8 +1259,17 @@ namespace VRBuilder.Core.Serialization.Pef
 
                 record.ProcessStartChapter = document.Process.StartChapter;
 
-                var process = failures.Count == 0 && created.TryGetValue(document.Process, out var made) ? made as IProcess : null;
-                return new PefMappingImport(process, record, failures.AsReadOnly());
+                // Decided once, at load (plan W41a): a step learns here whether it holds a placeholder, so that activation does not search every step.
+                foreach (var step in order.OfType<PefStep>())
+                {
+                    if (created.TryGetValue(step, out var madeStep) && madeStep is Step runtimeStep)
+                    {
+                        runtimeStep.HoldsPlaceholder = Step.UnknownTypeKeysOf(runtimeStep.Data).Count > 0;
+                    }
+                }
+
+                var process = failures.Count == 0 && rejected.Count == 0 && created.TryGetValue(document.Process, out var made) ? made as IProcess : null;
+                return new PefMappingImport(process, record, failures.AsReadOnly(), placeholders.AsReadOnly());
             }
 
             private void ReportUnplaced(PefDocument document)
@@ -1200,7 +1282,7 @@ namespace VRBuilder.Core.Serialization.Pef
                 roots.AddRange(document.UnplacedConditions);
                 foreach (var root in roots)
                 {
-                    Fail(root, "Unreferenced", "nothing includes this definition, so it has no place in the process; the runtime cannot hold it (placeholders come in task 5).");
+                    Fail(root, "Unreferenced", "nothing includes this definition, so it has no place in the process.");
                 }
             }
 
@@ -1242,27 +1324,36 @@ namespace VRBuilder.Core.Serialization.Pef
                         }
 
                     case PefBehavior b:
-                        return CreateOwned<IBehavior>(b, b.Type, b.Name);
+                        return CreateOwned<IBehavior>(b, b.Type, b.Name, b.Params, key => new FallbackBehavior(key));
 
                     case PefCondition c:
-                        return CreateOwned<ICondition>(c, c.Type, c.Name);
+                        return CreateOwned<ICondition>(c, c.Type, c.Name, c.Params, key => new FallbackCondition(key));
                 }
 
                 return null;
             }
 
-            private T CreateOwned<T>(PefEntity entity, string key, string name) where T : class, IEntity
+            /// <summary>
+            /// Creates a behaviour or a condition. A type key the registry does not know, a key of another kind, a forced entity and a type that
+            /// cannot be created give a placeholder (plan 11.2, R16). A malformed parameter declaration of a known type is a failure (a fault in the
+            /// type, not in the file).
+            /// </summary>
+            private IEntity CreateOwned<T>(PefEntity entity, string key, string name, PefNode raw, Func<string, IEntity> placeholderFor)
+                where T : class, IEntity
             {
                 if (!registry.TryGetType(key, out var type))
                 {
-                    Fail(entity, "UnknownType", "'" + key + "' is not a type key the registry knows; placeholders for it come in task 5.");
-                    return null;
+                    return Keep(entity, name, raw, placeholderFor(key), "UnknownType", "the key is not a type key the registry knows.");
                 }
 
                 if (!typeof(T).IsAssignableFrom(type))
                 {
-                    Fail(entity, "WrongKind", "'" + key + "' is " + type.FullName + ", which is not a " + typeof(T).Name + ".");
-                    return null;
+                    return Keep(entity, name, raw, placeholderFor(key), "WrongKind", "the key is " + type.FullName + ", which is not a " + typeof(T).Name + ".");
+                }
+
+                if (forced.TryGetValue(entity.Guid, out var problem))
+                {
+                    return Keep(entity, name, raw, placeholderFor(key), problem.Code, problem.Detail);
                 }
 
                 object instance;
@@ -1272,8 +1363,7 @@ namespace VRBuilder.Core.Serialization.Pef
                 }
                 catch (Exception exception) when (exception is MissingMethodException || exception is TargetInvocationException)
                 {
-                    Fail(entity, "UnsupportedValue", "'" + key + "' cannot be created: " + exception.Message);
-                    return null;
+                    return Keep(entity, name, raw, placeholderFor(key), "CannotCreate", "the type cannot be created: " + exception.Message);
                 }
 
                 var owned = (T)instance;
@@ -1292,6 +1382,32 @@ namespace VRBuilder.Core.Serialization.Pef
                 Shared.Restore(owned, entity.Guid);
                 Shared.SetName(data, name ?? "");
                 return owned;
+            }
+
+            /// <summary>
+            /// Keeps an entity as a placeholder: it takes the name and the parameters of the file, and one message says why (plan W31a).
+            /// </summary>
+            private IEntity Keep(PefEntity entity, string name, PefNode raw, IEntity placeholder, string code, string detail)
+            {
+                Shared.Restore(placeholder, entity.Guid);
+                var parameters = raw == null ? PefNode.Mapping() : PefNodeCopy.Clone(raw);
+                if (placeholder is FallbackBehavior behavior)
+                {
+                    behavior.Data.Name = name ?? "";
+                    behavior.Parameters = parameters;
+                }
+                else if (placeholder is FallbackCondition condition)
+                {
+                    condition.Data.Name = name ?? "";
+                    condition.Parameters = parameters;
+                }
+
+                placeholders.Add(new PefMessage(
+                    code,
+                    Describe(entity) + " is kept as a placeholder: " + detail + " Its parameters stay as the file has them, and a step that holds it does not start.",
+                    null,
+                    entity.Guid.ToString("D")));
+                return placeholder;
             }
 
             private void Wire(PefEntity entity)
@@ -1362,12 +1478,22 @@ namespace VRBuilder.Core.Serialization.Pef
 
                     case PefBehavior b when Owned<IBehavior>(b) is IBehavior behavior:
                         {
+                            if (behavior is FallbackBehavior placeholder)
+                            {
+                                // A placeholder keeps the behaviours and the chapters of the file as its children: behaviours first, each in file order.
+                                var children = new List<IEntity>();
+                                children.AddRange(b.Behaviors.Select(item => Owned<IBehavior>(item)).Where(child => child != null));
+                                children.AddRange(b.Chapters.Select(item => Owned<IChapter>(item)).Where(child => child != null));
+                                placeholder.Data.Children = children;
+                                break;
+                            }
+
                             if (b.Behaviors.Count > 0)
                             {
                                 var children = b.Behaviors.Select(item => Owned<IBehavior>(item)).Where(child => child != null).ToList();
                                 if (!SetChildBehaviors(behavior, children))
                                 {
-                                    Fail(b, "UnsupportedValue", "the type holds no child behaviours, so its " + b.Behaviors.Count + " child behaviour(s) cannot be loaded.");
+                                    Reject(b, "BadChildren", "the type holds no child behaviours, so its " + b.Behaviors.Count + " child behaviour(s) cannot be loaded.");
                                 }
                             }
 
@@ -1476,9 +1602,13 @@ namespace VRBuilder.Core.Serialization.Pef
                 lockable.GroupsToUnlock = groupTypes.ToDictionary(pair => pair.Key, pair => (IEnumerable<Type>)pair.Value);
             }
 
+            /// <summary>
+            /// Reads the parameters of a known behaviour or condition into its data. A value the type cannot hold rejects the entity for this run
+            /// (plan B7, B3). A placeholder has no data to fill: it keeps its parameters as they are.
+            /// </summary>
             private void ApplyParameters(PefEntity entity)
             {
-                if (!(Owned<IEntity>(entity) is IEntity owner))
+                if (!(Owned<IEntity>(entity) is IEntity owner) || owner is FallbackBehavior || owner is FallbackCondition)
                 {
                     return;
                 }
@@ -1503,13 +1633,13 @@ namespace VRBuilder.Core.Serialization.Pef
                     }
                     catch (PefValueException exception)
                     {
-                        Fail(entity, exception.Kind == PefValueErrorKind.UnknownEntity ? "Dangling" : "BadValue", member.Member + ": " + exception.Detail);
+                        Reject(entity, exception.Kind == PefValueErrorKind.UnknownEntity ? "Dangling" : "BadValue", member.Member + ": " + exception.Detail);
                         continue;
                     }
 
                     if (value is EntityReference reference && !entities.ContainsKey(reference.ReferencedId))
                     {
-                        Fail(entity, "Dangling", member.Member + " names " + reference.ReferencedId.ToString("D") + ", which is not in the process.");
+                        Reject(entity, "Dangling", member.Member + " names " + reference.ReferencedId.ToString("D") + ", which is not in the process.");
                         continue;
                     }
 
@@ -1523,19 +1653,19 @@ namespace VRBuilder.Core.Serialization.Pef
                     }
                     else
                     {
-                        Fail(entity, "UnsupportedValue", member.Member + " is read-only, so the value cannot be loaded.");
+                        Reject(entity, "BadValue", member.Member + " is read-only, so the value cannot be loaded.");
                     }
                 }
             }
 
             /// <summary>
             /// The chapters a behaviour owns must be the ones its parameters run (spec 8.5 and 10.8). A chapter that nothing runs has no place in
-            /// the runtime model, and a chapter that is run but not owned is not allowed.
+            /// the runtime model, and a chapter that is run but not owned is not allowed. A violation rejects the behaviour (plan B3, B6).
             /// </summary>
             private void CheckOwnedChapters(PefBehavior behavior)
             {
                 var owner = Owned<IBehavior>(behavior);
-                if (owner == null)
+                if (owner == null || owner is FallbackBehavior)
                 {
                     return;
                 }
@@ -1547,13 +1677,24 @@ namespace VRBuilder.Core.Serialization.Pef
                 {
                     if (!runs.Contains(chapter.Guid))
                     {
-                        Fail(behavior, "UnsupportedValue", "owns chapter " + chapter.Guid.ToString("D") + " that no parameter runs; the runtime cannot hold it (placeholders come in task 5).");
+                        Reject(behavior, "BadChapter", "owns chapter " + chapter.Guid.ToString("D") + " that no parameter runs.");
                     }
                 }
 
                 foreach (var id in runs.Where(id => !owned.Contains(id)))
                 {
-                    Fail(behavior, "UnsupportedValue", "runs chapter " + id.ToString("D") + " that it does not own (spec 10.8).");
+                    Reject(behavior, "BadChapter", "runs chapter " + id.ToString("D") + " that it does not own (spec 10.8).");
+                }
+            }
+
+            /// <summary>
+            /// Marks a known entity whose data its type cannot hold. The run is discarded, and the entity is kept as a placeholder in the next run.
+            /// </summary>
+            private void Reject(PefEntity entity, string code, string detail)
+            {
+                if (!rejected.ContainsKey(entity.Guid))
+                {
+                    rejected.Add(entity.Guid, new Problem(code, detail));
                 }
             }
 

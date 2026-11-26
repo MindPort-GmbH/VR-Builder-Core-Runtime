@@ -9,6 +9,8 @@ using System.Linq;
 using System.Runtime.Serialization;
 using UnityEngine;
 using VRBuilder.Core.Attributes;
+using VRBuilder.Core.Behaviors;
+using VRBuilder.Core.Conditions;
 using VRBuilder.Core.Configuration;
 using VRBuilder.Core.Configuration.Modes;
 using VRBuilder.Core.EntityOwners;
@@ -238,6 +240,53 @@ namespace VRBuilder.Core
             }
         }
 
+        /// <summary>
+        /// The activating process of a step that holds placeholders (plan W31a, W40). On a normal activation it reports the keys once, on its
+        /// first tick, and then never finishes, so the step stays in Activating and its transitions and behaviours do not run. A fast-forward
+        /// is not refused (plan W40a): it runs the plain activating process, as for any step.
+        /// </summary>
+        private class RefusedActivatingProcess : StageProcess<EntityData>
+        {
+            private readonly IStageProcess plain;
+            private readonly string message;
+
+            public RefusedActivatingProcess(EntityData data, IStageProcess plain, IEnumerable<string> unknownKeys) : base(data)
+            {
+                this.plain = plain;
+                message = "Step '" + data.Name + "' does not start: it holds behaviours or conditions of unknown types ("
+                    + string.Join(", ", unknownKeys) + "). Install the types or remove them from the step.";
+            }
+
+            ///<inheritdoc />
+            public override void Start()
+            {
+                plain.Start();
+            }
+
+            ///<inheritdoc />
+            public override IEnumerator Update()
+            {
+                // The body runs on the first tick only. A fast-forward ends the stage before any tick, so it is not refused.
+                Debug.LogError(message);
+                while (true)
+                {
+                    yield return null;
+                }
+            }
+
+            ///<inheritdoc />
+            public override void End()
+            {
+                plain.End();
+            }
+
+            ///<inheritdoc />
+            public override void FastForward()
+            {
+                plain.FastForward();
+            }
+        }
+
         private class AbortingProcess : InstantProcess<EntityData>
         {
             private readonly IEnumerable<LockablePropertyData> lockableProperties;
@@ -290,7 +339,102 @@ namespace VRBuilder.Core
         ///<inheritdoc />
         public override IStageProcess GetActivatingProcess()
         {
-            return new CompositeProcess(new FoldedActivatingProcess<IStepChild>(Data));
+            // A step that holds a placeholder (a behaviour or condition of an unknown type) refuses to start (plan W31a, spec 10.11). Only a step
+            // the mapper marked at load is searched (plan W41a): every other step takes the path it always took.
+            var plain = new CompositeProcess(new FoldedActivatingProcess<IStepChild>(Data));
+            if (HoldsPlaceholder)
+            {
+                List<string> unknownKeys = UnknownTypeKeysOf(Data);
+                if (unknownKeys.Count > 0)
+                {
+                    return new RefusedActivatingProcess(Data, plain, unknownKeys);
+                }
+            }
+
+            return plain;
+        }
+
+        /// <summary>
+        /// Whether the mapper found a placeholder in this step when it loaded the process (plan W41a). It is set once at load and never saved.
+        /// A placeholder cannot be added to a step later: clones of a step are made through the JSON serializer, which refuses placeholders.
+        /// </summary>
+        [IgnoreDataMember]
+        internal bool HoldsPlaceholder { get; set; }
+
+        /// <summary>
+        /// The type keys of the placeholders a step holds: in its behaviours and in the behaviours nested in them, then in the conditions of its
+        /// transitions. Chapters below a behaviour are not searched, because the steps of such a chapter refuse on their own. Each key is listed once.
+        /// </summary>
+        internal static List<string> UnknownTypeKeysOf(EntityData data)
+        {
+            var keys = new List<string>();
+            if (data == null)
+            {
+                return keys;
+            }
+
+            var pending = new Stack<IEntity>();
+            IEnumerable<IBehavior> behaviorSource = data.Behaviors?.Data?.Behaviors;
+            List<IBehavior> behaviors = behaviorSource == null ? new List<IBehavior>() : behaviorSource.Where(behavior => behavior != null).ToList();
+            for (int i = behaviors.Count - 1; i >= 0; i--)
+            {
+                pending.Push(behaviors[i]);
+            }
+
+            while (pending.Count > 0)
+            {
+                IEntity current = pending.Pop();
+                if (current is FallbackBehavior placeholder)
+                {
+                    AddUnique(keys, placeholder.TypeKey);
+                }
+
+                if (current is IBehavior && current is IDataOwner owner && owner.Data is IEntityCollectionData children)
+                {
+                    IEnumerable<IEntity> childSource = children.GetChildren();
+                    if (childSource == null)
+                    {
+                        continue;
+                    }
+
+                    List<IEntity> nested = childSource.Where(child => child is IBehavior).ToList();
+                    for (int i = nested.Count - 1; i >= 0; i--)
+                    {
+                        pending.Push(nested[i]);
+                    }
+                }
+            }
+
+            IEnumerable<ITransition> transitions = data.Transitions?.Data?.Transitions;
+            if (transitions != null)
+            {
+                foreach (ITransition transition in transitions)
+                {
+                    IEnumerable<ICondition> conditions = transition?.Data?.Conditions;
+                    if (conditions == null)
+                    {
+                        continue;
+                    }
+
+                    foreach (ICondition condition in conditions)
+                    {
+                        if (condition is FallbackCondition conditionPlaceholder)
+                        {
+                            AddUnique(keys, conditionPlaceholder.TypeKey);
+                        }
+                    }
+                }
+            }
+
+            return keys;
+        }
+
+        private static void AddUnique(List<string> keys, string key)
+        {
+            if (!keys.Contains(key))
+            {
+                keys.Add(key);
+            }
         }
 
         ///<inheritdoc />
