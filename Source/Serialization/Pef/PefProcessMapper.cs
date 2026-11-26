@@ -101,7 +101,9 @@ namespace VRBuilder.Core.Serialization.Pef
         /// <param name="resources">Locates the project file of a resource. Needed only when a resource occurs.</param>
         /// <param name="form">The record of the document this process was read from, or null for a new process (canonical form, plan 13.5).</param>
         /// <exception cref="ArgumentNullException">A required argument is null.</exception>
-        public static PefMappingExport ToDocument(IProcess process, ProcessTypeRegistry registry, IPefResourceLocator resources, PefFormRecord form)
+        /// <param name="externalReferences">True for a fragment (plan 6.2): a transition target outside the exported entities is written as its GUID.</param>
+        public static PefMappingExport ToDocument(IProcess process, ProcessTypeRegistry registry, IPefResourceLocator resources, PefFormRecord form,
+            bool externalReferences = false)
         {
             if (process == null)
             {
@@ -113,7 +115,7 @@ namespace VRBuilder.Core.Serialization.Pef
                 throw new ArgumentNullException(nameof(registry));
             }
 
-            return new Exporter(registry, resources, form).Export(process);
+            return new Exporter(registry, resources, form, externalReferences).Export(process);
         }
 
         /// <summary>
@@ -134,7 +136,8 @@ namespace VRBuilder.Core.Serialization.Pef
             PefFormRecord form,
             ProcessTypeRegistry registry,
             IPefResourceLocator resources,
-            Func<Guid, bool> isGroup = null)
+            Func<Guid, bool> isGroup = null,
+            bool externalReferences = false)
         {
             if (document == null)
             {
@@ -151,7 +154,7 @@ namespace VRBuilder.Core.Serialization.Pef
             var forced = new Dictionary<Guid, Importer.Problem>();
             while (true)
             {
-                var importer = new Importer(registry, resources, form, isGroup, forced);
+                var importer = new Importer(registry, resources, form, isGroup, forced, externalReferences);
                 var result = importer.Import(document);
                 var fresh = importer.Rejected.Where(pair => !forced.ContainsKey(pair.Key)).ToList();
                 if (fresh.Count == 0)
@@ -440,10 +443,12 @@ namespace VRBuilder.Core.Serialization.Pef
             private readonly List<PefMessage> messages = new List<PefMessage>();
             private readonly HashSet<Guid> chapterIds = new HashSet<Guid>();
             private readonly HashSet<Guid> stepIds = new HashSet<Guid>();
+            private readonly bool externalReferences;
 
-            public Exporter(ProcessTypeRegistry registry, IPefResourceLocator resources, PefFormRecord form)
+            public Exporter(ProcessTypeRegistry registry, IPefResourceLocator resources, PefFormRecord form, bool externalReferences = false)
             {
                 this.registry = registry;
+                this.externalReferences = externalReferences;
                 context = NewContext(registry, resources, null);
                 isNew = form == null;
                 record = form == null ? new PefFormRecord() : form.Clone();
@@ -705,7 +710,8 @@ namespace VRBuilder.Core.Serialization.Pef
                             var reference = (transition as Transition)?.Data.TargetStepReference;
                             if (reference != null && reference.Id != Guid.Empty)
                             {
-                                if (stepIds.Contains(reference.Id))
+                                // A fragment (plan 6.2) keeps a target outside its own entities as a plain GUID.
+                                if (stepIds.Contains(reference.Id) || externalReferences)
                                 {
                                     pef.To = reference.Id;
                                 }
@@ -1167,6 +1173,8 @@ namespace VRBuilder.Core.Serialization.Pef
             private readonly Dictionary<Guid, Problem> rejected = new Dictionary<Guid, Problem>();
             private readonly Dictionary<Guid, IEntity> entities = new Dictionary<Guid, IEntity>();
             private readonly Dictionary<PefEntity, object> created = new Dictionary<PefEntity, object>();
+            // A fragment (plan 6.2) may name entities outside its own tree: such targets are kept as plain GUIDs.
+            private readonly bool externalReferences;
             private PefValueContext context;
 
             public Importer(
@@ -1174,12 +1182,14 @@ namespace VRBuilder.Core.Serialization.Pef
                 IPefResourceLocator resources,
                 PefFormRecord form,
                 Func<Guid, bool> isGroup,
-                Dictionary<Guid, Problem> forced)
+                Dictionary<Guid, Problem> forced,
+                bool externalReferences = false)
             {
                 this.registry = registry;
                 this.resources = resources;
                 this.isGroup = isGroup;
                 this.forced = forced;
+                this.externalReferences = externalReferences;
                 record = form == null ? new PefFormRecord() : form.Clone();
             }
 
@@ -1551,6 +1561,10 @@ namespace VRBuilder.Core.Serialization.Pef
                                 {
                                     concrete.Data.TargetStepReference.Set(targetStep);
                                 }
+                                else if (externalReferences && transition is Transition plain)
+                                {
+                                    plain.Data.TargetStepReference.Set(t.To.Value);
+                                }
                                 else
                                 {
                                     Fail(t, "Dangling", "to " + t.To.Value.ToString("D") + " names no step of the process.");
@@ -1723,7 +1737,7 @@ namespace VRBuilder.Core.Serialization.Pef
                         continue;
                     }
 
-                    if (value is EntityReference reference && !entities.ContainsKey(reference.ReferencedId))
+                    if (value is EntityReference reference && !entities.ContainsKey(reference.ReferencedId) && !externalReferences)
                     {
                         Reject(entity, "Dangling", member.Member + " names " + reference.ReferencedId.ToString("D") + ", which is not in the process.");
                         continue;
