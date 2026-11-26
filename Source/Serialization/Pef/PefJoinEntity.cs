@@ -121,6 +121,42 @@ namespace VRBuilder.Core.Serialization.Pef
         public Guid? EnclosingBehaviorGuid { get; set; }
 
         /// <summary>
+        /// The model parent of the entity: the chapter, step, behaviour or process that holds it, by placement or in place. Null for an
+        /// unplaced definition. Set by the reference step (task 2.4).
+        /// </summary>
+        public PefJoinEntity Parent { get; internal set; }
+
+        /// <summary>
+        /// The pre-order number of the entity in the model walk (task 2.4). The entities of its subtree have numbers from this one to
+        /// <see cref="ModelPost"/>.
+        /// </summary>
+        public int ModelPre { get; internal set; }
+
+        /// <summary>
+        /// The largest pre-order number in the entity's subtree in the model (task 2.4).
+        /// </summary>
+        public int ModelPost { get; internal set; }
+
+        /// <summary>
+        /// True when the entity is in the loaded model: in the tree of the kept process, or an unplaced definition that is kept. Set by
+        /// the reference step (task 2.4). Dropped entities and everything inside them are not in the model.
+        /// </summary>
+        public bool InModel { get; internal set; }
+
+        /// <summary>
+        /// The final GUID a link of this entity resolves to (<c>startChapter</c>, <c>startStep</c> or <c>to</c>), or null when the entity
+        /// has no link or the link was left out. Set by the reference step (task 2.4).
+        /// </summary>
+        public Guid? ResolvedLink { get; internal set; }
+
+        /// <summary>
+        /// The parameters of a behaviour or condition in the model, with every entity reference resolved to a GUID and removed entries
+        /// left out (spec sections 6.2 and 14.1 step 5). Null for the other kinds and for entities not in the model. Set by the
+        /// reference step (task 2.4).
+        /// </summary>
+        public PefNode ResolvedParams { get; internal set; }
+
+        /// <summary>
         /// The slug the entity keeps in the model, or null when it has none.
         /// </summary>
         public string Slug => LostSlug ? null : Raw.Slug;

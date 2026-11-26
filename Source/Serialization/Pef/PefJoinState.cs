@@ -16,7 +16,7 @@ namespace VRBuilder.Core.Serialization.Pef
     /// definition included more than once keeps its first include (W24d); cycles drop their members, over the includes that remain;
     /// definitions nothing includes are reported as unplaced.
     /// </summary>
-    internal sealed class PefJoinState
+    internal sealed partial class PefJoinState
     {
         private static readonly IReadOnlyList<PefJoinEntity> NoEntities = new PefJoinEntity[0];
 
@@ -119,6 +119,7 @@ namespace VRBuilder.Core.Serialization.Pef
             CheckIncludedTwice();
             DropCycles();
             FindPlacements();
+            ResolveReferences();
             return Finish();
         }
 

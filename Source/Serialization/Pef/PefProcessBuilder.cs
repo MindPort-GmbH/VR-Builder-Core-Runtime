@@ -5,10 +5,10 @@ namespace VRBuilder.Core.Serialization.Pef
 {
     /// <summary>
     /// Builds the <see cref="PefDocument"/> and the <see cref="PefFormRecord"/> from the decisions of <see cref="PefJoinState"/>
-    /// (spec section 14.1 step 5). Names, types, kinds, descriptions, parameters (copied) and unlock entries are copied as the reader
-    /// gave them. Links and entity references (<c>StartChapter</c>, <c>StartStep</c>, <c>To</c>) stay null: task 2.4 resolves them
-    /// from the raw entities. Each join entity also gets its enclosing chapter and behaviour (by final GUID) for task 2.4. Iterative:
-    /// the tree is walked with an explicit stack.
+    /// (spec section 14.1 step 5). Names, types, kinds, descriptions and unlock entries are copied as the reader gave them. Links
+    /// (<c>StartChapter</c>, <c>StartStep</c>, <c>To</c>) and parameters are the values the reference step resolved (task 2.4); a link
+    /// that was left out stays null. Each join entity also gets its enclosing chapter and behaviour (by final GUID). Iterative: the
+    /// tree is walked with an explicit stack.
     /// </summary>
     internal static class PefProcessBuilder
     {
@@ -163,10 +163,10 @@ namespace VRBuilder.Core.Serialization.Pef
             switch (entity.Kind)
             {
                 case PefEntityKind.Process:
-                    created = new PefProcess(guid) { Name = raw.Name, LocalizationTable = raw.LocalizationTable };
+                    created = new PefProcess(guid) { Name = raw.Name, LocalizationTable = raw.LocalizationTable, StartChapter = entity.ResolvedLink };
                     break;
                 case PefEntityKind.Chapter:
-                    created = new PefChapter(guid) { Name = raw.Name };
+                    created = new PefChapter(guid) { Name = raw.Name, StartStep = entity.ResolvedLink };
                     break;
                 case PefEntityKind.Step:
                     var step = new PefStep(guid) { Name = raw.Name, Kind = raw.StepKind, Description = raw.Description };
@@ -181,13 +181,13 @@ namespace VRBuilder.Core.Serialization.Pef
                     created = step;
                     break;
                 case PefEntityKind.Transition:
-                    created = new PefTransition(guid);
+                    created = new PefTransition(guid) { To = entity.ResolvedLink };
                     break;
                 case PefEntityKind.Behavior:
-                    created = new PefBehavior(guid) { Type = raw.Type, Name = raw.Name, Params = ParamsOf(raw) };
+                    created = new PefBehavior(guid) { Type = raw.Type, Name = raw.Name, Params = ParamsOf(entity) };
                     break;
                 case PefEntityKind.Condition:
-                    created = new PefCondition(guid) { Type = raw.Type, Name = raw.Name, Params = ParamsOf(raw) };
+                    created = new PefCondition(guid) { Type = raw.Type, Name = raw.Name, Params = ParamsOf(entity) };
                     break;
                 default:
                     throw new InvalidOperationException("The entity kind " + entity.Kind + " is not known to the builder.");
@@ -199,8 +199,14 @@ namespace VRBuilder.Core.Serialization.Pef
             return created;
         }
 
-        private static PefNode ParamsOf(PefRawEntity raw)
+        private static PefNode ParamsOf(PefJoinEntity entity)
         {
+            if (entity.ResolvedParams != null)
+            {
+                return entity.ResolvedParams;
+            }
+
+            var raw = entity.Raw;
             return raw.Params == null ? PefNode.Mapping() : PefNodeCopy.Clone(raw.Params);
         }
 
