@@ -25,7 +25,14 @@ namespace VRBuilder.Core.Serialization
         /// </summary>
         private const string RootFileName = "process.mech.yaml";
 
-        private static readonly Lazy<ProcessTypeRegistry> SharedRegistry = new Lazy<ProcessTypeRegistry>(ProcessTypeRegistry.FromLoadedAssemblies);
+        private static readonly object SharedRegistryLock = new object();
+        private static ProcessTypeRegistry sharedRegistry;
+
+        /// <summary>
+        /// Builds the shared registry. A failure is not cached: the next call that needs the registry builds it again (plan W44c).
+        /// Tests replace it to simulate a failing build.
+        /// </summary>
+        internal static Func<ProcessTypeRegistry> BuildSharedRegistry = ProcessTypeRegistry.FromLoadedAssemblies;
 
         /// <summary>
         /// The form records of the processes read from pef text, by process (spec 13.3). A save of such a process writes it in the form it was read in,
@@ -38,14 +45,8 @@ namespace VRBuilder.Core.Serialization
         private readonly NewtonsoftJsonProcessSerializerV4 jsonSerializer = new NewtonsoftJsonProcessSerializerV4();
 
         /// <summary>
-        /// Creates the serializer with the type keys of the loaded assemblies and the scene's object groups.
-        /// </summary>
-        public ProcessSerializerV5() : this(null, null)
-        {
-        }
-
-        /// <summary>
-        /// Creates the serializer with the given registry and group test.
+        /// Creates the serializer with the given registry and group test. The serializer has no public parameterless constructor on purpose:
+        /// the editor's import menu discovers serializers by that constructor, and this one is wired in only by WP7 (plan W44b).
         /// </summary>
         /// <param name="registry">The type keys. Null means the keys of the loaded assemblies.</param>
         /// <param name="isGroup">Tells whether a GUID of an unlock entry names a group. Null means the scene's groups.</param>
@@ -61,7 +62,35 @@ namespace VRBuilder.Core.Serialization
         /// <inheritdoc/>
         public string FileFormat { get; } = "yaml";
 
-        private ProcessTypeRegistry Registry => registry ?? SharedRegistry.Value;
+        private ProcessTypeRegistry Registry => registry ?? GetSharedRegistry();
+
+        /// <summary>
+        /// The registry of the loaded assemblies. A successful build is cached for the domain session. A failed build throws the
+        /// <see cref="ProcessTypeRegistryException"/> to the caller and caches nothing, so the next call tries again.
+        /// </summary>
+        private static ProcessTypeRegistry GetSharedRegistry()
+        {
+            lock (SharedRegistryLock)
+            {
+                if (sharedRegistry == null)
+                {
+                    sharedRegistry = BuildSharedRegistry();
+                }
+
+                return sharedRegistry;
+            }
+        }
+
+        /// <summary>
+        /// Drops the cached registry so the next call builds it again. Tests use it.
+        /// </summary>
+        internal static void ForgetSharedRegistry()
+        {
+            lock (SharedRegistryLock)
+            {
+                sharedRegistry = null;
+            }
+        }
 
         /// <inheritdoc/>
         public IProcess ProcessFromByteArray(byte[] data)
