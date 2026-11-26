@@ -20,7 +20,19 @@ namespace VRBuilder.Core.Serialization.Pef
         /// <summary>
         /// A value of a parameter cannot be written in the pef form (for example a value whose type has no converter).
         /// </summary>
-        UnsupportedValue
+        UnsupportedValue,
+
+        /// <summary>
+        /// The containment of the process is a cycle: an entity is its own ancestor (for example a chapter that an ExecuteChapter of one of its own
+        /// steps runs). Containment is a tree (spec 4.2, 8.2). The names of the entities on the ring are in the message.
+        /// </summary>
+        ContainmentCycle,
+
+        /// <summary>
+        /// One entity is contained twice: two behaviours own the same chapter, or the same behaviour is listed twice (spec 4.2). The names of both
+        /// owners are in the message.
+        /// </summary>
+        SharedEntity
     }
 
     /// <summary>

@@ -199,6 +199,41 @@ namespace VRBuilder.Core.Serialization.Pef
             }
 
             /// <summary>
+            /// Creates an instance of an entity or data type the way the V4 serializer does (plan W29: what V4 loads, V5 loads). A parameterless
+            /// constructor is used when there is one. Otherwise a constructor marked <c>[JsonConstructor]</c> is used, or else the constructor with
+            /// the fewest parameters; each parameter gets its default value, or null and the default of a value type. Some types (for example
+            /// <c>RandomlySelectedCondition</c> in VR Builder Pro) have no parameterless constructor.
+            /// </summary>
+            /// <exception cref="MissingMethodException">The type has no constructor at all.</exception>
+            /// <exception cref="TargetInvocationException">The constructor threw.</exception>
+            public static object CreateInstance(Type type)
+            {
+                var parameterless = type.GetConstructor(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance, null, Type.EmptyTypes, null);
+                if (parameterless != null)
+                {
+                    return parameterless.Invoke(null);
+                }
+
+                var constructors = type.GetConstructors(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)
+                    .OrderBy(constructor => constructor.GetParameters().Length)
+                    .ToList();
+                var chosen = constructors.FirstOrDefault(constructor => constructor.GetCustomAttributes(true)
+                        .Any(attribute => attribute.GetType().Name == "JsonConstructorAttribute"))
+                    ?? constructors.FirstOrDefault();
+                if (chosen == null)
+                {
+                    throw new MissingMethodException(type.FullName, ".ctor");
+                }
+
+                var arguments = chosen.GetParameters()
+                    .Select(parameter => parameter.HasDefaultValue
+                        ? parameter.DefaultValue
+                        : parameter.ParameterType.IsValueType ? Activator.CreateInstance(parameter.ParameterType) : null)
+                    .ToArray();
+                return chosen.Invoke(arguments);
+            }
+
+            /// <summary>
             /// The element type of a list type, or object.
             /// </summary>
             public static Type ElementType(Type listType)
@@ -224,7 +259,12 @@ namespace VRBuilder.Core.Serialization.Pef
             /// </summary>
             public static IEnumerable<IEntity> Walk(IProcess process)
             {
+                // Each entity has exactly one owner (spec 4.2). Every entity is recorded with its owner the first time it is pushed; an entity that
+                // is pushed again is either the ring of its own ancestors (a cycle) or a second owner. Both refuse the save by name, so the walk
+                // always ends (plan W11, spec 8.2) instead of looping.
+                var owners = new Dictionary<object, object>(new IdentityComparer());
                 var stack = new Stack<IEntity>();
+                owners.Add(process, null);
                 stack.Push(process);
                 while (stack.Count > 0)
                 {
@@ -252,12 +292,71 @@ namespace VRBuilder.Core.Serialization.Pef
                             break;
                     }
 
+                    foreach (var child in children)
+                    {
+                        if (owners.ContainsKey(child))
+                        {
+                            throw ContainmentError(child, entity, owners);
+                        }
+
+                        owners.Add(child, entity);
+                    }
+
                     for (var i = children.Count - 1; i >= 0; i--)
                     {
                         stack.Push(children[i]);
                     }
                 }
             }
+        }
+
+        /// <summary>
+        /// The refusal of a child that already has an owner: a containment cycle when the child is one of the owner's ancestors (the ring is named),
+        /// else an entity with two owners (both are named). Nothing is written, and the walk stops.
+        /// </summary>
+        private static PefMappingException ContainmentError(IEntity child, IEntity owner, Dictionary<object, object> owners)
+        {
+            var chain = new List<object>();
+            for (object current = owner; current != null; current = owners[current])
+            {
+                chain.Add(current);
+            }
+
+            chain.Reverse();
+            var ring = -1;
+            for (var i = 0; i < chain.Count; i++)
+            {
+                if (ReferenceEquals(chain[i], child))
+                {
+                    ring = i;
+                }
+            }
+
+            if (ring >= 0)
+            {
+                var names = chain.Skip(ring).Concat(new object[] { child }).Select(entity => DescribeEntity((IEntity)entity));
+                return new PefMappingException(
+                    PefMappingErrorKind.ContainmentCycle,
+                    "containment",
+                    "is a cycle: " + string.Join(" -> ", names) + ". An entity must not be its own ancestor (spec 4.2, 8.2).");
+            }
+
+            return new PefMappingException(
+                PefMappingErrorKind.SharedEntity,
+                "containment",
+                DescribeEntity(child) + " is contained twice, under " + DescribeEntity((IEntity)owners[child]) + " and under "
+                + DescribeEntity(owner) + ". Each entity has exactly one owner (spec 4.2).");
+        }
+
+        private static string DescribeEntity(IEntity entity)
+        {
+            var kind = entity is IProcess ? "process"
+                : entity is IChapter ? "chapter"
+                : entity is IStep ? "step"
+                : entity is ITransition ? "transition"
+                : entity is IBehavior ? "behaviour"
+                : "condition";
+            return kind + " " + entity.Id.ToString("D");
         }
 
         /// <summary>
@@ -958,7 +1057,7 @@ namespace VRBuilder.Core.Serialization.Pef
             {
                 try
                 {
-                    if (Activator.CreateInstance(ownerType, true) is IDataOwner fresh)
+                    if (Shared.CreateInstance(ownerType) is IDataOwner fresh)
                     {
                         return CurrentValues(fresh.Data, set, guid);
                     }
@@ -1128,7 +1227,9 @@ namespace VRBuilder.Core.Serialization.Pef
                         {
                             var step = new Step(s.Name ?? "");
                             Shared.Restore(step, s.Guid);
-                            step.StepMetadata.StepType = string.IsNullOrEmpty(s.Kind) ? "default" : s.Kind;
+                            // The kind is kept as the file has it: a plain step has none (spec 10.3), and the model keeps none too, so that
+                            // a save does not change a value that was not changed (W29).
+                            step.StepMetadata.StepType = string.IsNullOrEmpty(s.Kind) ? null : s.Kind;
                             step.Data.Description = s.Description;
                             return step;
                         }
@@ -1167,7 +1268,7 @@ namespace VRBuilder.Core.Serialization.Pef
                 object instance;
                 try
                 {
-                    instance = Activator.CreateInstance(type, true);
+                    instance = Shared.CreateInstance(type);
                 }
                 catch (Exception exception) when (exception is MissingMethodException || exception is TargetInvocationException)
                 {

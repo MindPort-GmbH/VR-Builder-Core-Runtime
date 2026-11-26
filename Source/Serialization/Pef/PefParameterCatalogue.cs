@@ -172,10 +172,9 @@ namespace VRBuilder.Core.Serialization.Pef
 
         private static PefParameterSet Build(Type type)
         {
-            var members = new List<PefParameterMember>();
-            var errors = new List<PefMappingException>();
-            var names = new HashSet<string>(StringComparer.Ordinal);
-
+            // First pass: the declarations that are parameters, base class first. A member that a derived class hides with 'new' (or
+            // overrides) is one member: the most derived declaration takes the position of the base one, so it counts once.
+            var candidates = new List<Candidate>();
             foreach (var declaring in Hierarchy(type))
             {
                 var declared = new List<MemberInfo>();
@@ -189,40 +188,75 @@ namespace VRBuilder.Core.Serialization.Pef
                         continue;
                     }
 
-                    var valueType = info is PropertyInfo property ? property.PropertyType : ((FieldInfo)info).FieldType;
-                    var display = declaring.Name + "." + info.Name;
-                    var attribute = info.GetCustomAttribute<ProcessParameterAttribute>(false);
-                    var name = attribute == null ? info.Name : attribute.Name;
-
-                    if (attribute != null && !attribute.IsWellFormed)
+                    var index = candidates.FindIndex(candidate => candidate.Info.Name == info.Name);
+                    if (index >= 0)
                     {
-                        errors.Add(new PefMappingException(
-                            PefMappingErrorKind.MalformedParameter,
-                            display,
-                            "has the parameter name '" + name + "', which is not a valid parameter name."));
-                        continue;
+                        candidates[index] = new Candidate(info, declaring);
                     }
-
-                    if (!names.Add(name))
+                    else
                     {
-                        errors.Add(new PefMappingException(
-                            PefMappingErrorKind.DuplicateParameter,
-                            display,
-                            "has the parameter name '" + name + "', which another parameter of the type already has."));
-                        continue;
+                        candidates.Add(new Candidate(info, declaring));
                     }
-
-                    members.Add(new PefParameterMember(
-                        name,
-                        display,
-                        valueType,
-                        Getter(info),
-                        Setter(info),
-                        declaring == typeof(ResourceAudio) && info.Name == "ResourcesPath" && valueType == typeof(string)));
                 }
             }
 
+            // Second pass: names. Two different members with one parameter name are refused (DuplicateParameter, W32).
+            var members = new List<PefParameterMember>();
+            var errors = new List<PefMappingException>();
+            var names = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var candidate in candidates)
+            {
+                var info = candidate.Info;
+                var declaring = candidate.Declaring;
+                var valueType = info is PropertyInfo property ? property.PropertyType : ((FieldInfo)info).FieldType;
+                var display = declaring.Name + "." + info.Name;
+                var attribute = info.GetCustomAttribute<ProcessParameterAttribute>(false);
+                var name = attribute == null ? info.Name : attribute.Name;
+
+                if (attribute != null && !attribute.IsWellFormed)
+                {
+                    errors.Add(new PefMappingException(
+                        PefMappingErrorKind.MalformedParameter,
+                        display,
+                        "has the parameter name '" + name + "', which is not a valid parameter name."));
+                    continue;
+                }
+
+                if (!names.Add(name))
+                {
+                    errors.Add(new PefMappingException(
+                        PefMappingErrorKind.DuplicateParameter,
+                        display,
+                        "has the parameter name '" + name + "', which another parameter of the type already has."));
+                    continue;
+                }
+
+                members.Add(new PefParameterMember(
+                    name,
+                    display,
+                    valueType,
+                    Getter(info),
+                    Setter(info),
+                    declaring == typeof(ResourceAudio) && info.Name == "ResourcesPath" && valueType == typeof(string)));
+            }
+
             return new PefParameterSet(members, errors);
+        }
+
+        /// <summary>
+        /// A parameter declaration in the hierarchy: the member and the class that declares it.
+        /// </summary>
+        private sealed class Candidate
+        {
+            public Candidate(MemberInfo info, Type declaring)
+            {
+                Info = info;
+                Declaring = declaring;
+            }
+
+            public MemberInfo Info { get; }
+
+            public Type Declaring { get; }
         }
 
         private static bool IsParameter(MemberInfo info, Type declaring)
