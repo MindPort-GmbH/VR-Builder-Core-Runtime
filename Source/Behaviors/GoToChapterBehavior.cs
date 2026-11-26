@@ -30,6 +30,7 @@ namespace VRBuilder.Core.Behaviors
             [DataMember]
             [DisplayName("Chapter")]
             [DisplayTooltip("Chapter to jump to. The current chapter is aborted immediately.")]
+            [ProcessParameter("Chapter")]
             public EntityReference<IChapter> ChapterReference { get; } = new EntityReference<IChapter>();
 
             [DataMember]

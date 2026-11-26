@@ -82,6 +82,15 @@ namespace VRBuilder.Core.Serialization.Pef
                 return null;
             }
 
+            // A Unity asset (a UnityEngine.Object, such as a clip) has no pef form that holds it (plan R18, W38e). It is checked here, on the
+            // runtime value and at every depth, so that no converter writes it as an empty mapping: it is reported lossy and left out, and the
+            // list, mapping and member converters omit the null node as they omit any entry that is left out.
+            if (value is UnityEngine.Object asset)
+            {
+                ReportLossy("The asset '" + asset.name + "' (" + asset.GetType().Name + ") cannot be written in the pef form; it is left out.", path);
+                return null;
+            }
+
             return FindConverter(declaredType, path).ToNode(value, declaredType, path, this);
         }
 

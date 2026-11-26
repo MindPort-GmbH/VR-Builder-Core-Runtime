@@ -1,0 +1,207 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Reflection;
+
+namespace VRBuilder.Core.Serialization.Pef
+{
+    /// <summary>
+    /// Converts one parameter value, a resource key as a resource and anything else through the value converters (plan task 3.4).
+    /// </summary>
+    internal static class PefMemberValues
+    {
+        /// <summary>
+        /// Writes a non-null member value. A Unity asset (a <c>UnityEngine.Object</c>, such as a clip) has no pef form that holds it (plan R18,
+        /// W38e): it is reported as lossy and left out, never written as an empty mapping and never failing the save.
+        /// </summary>
+        public static PefNode ToNode(PefParameterMember member, object value, string path, PefValueContext context)
+        {
+            if (value is UnityEngine.Object asset)
+            {
+                context.ReportLossy(
+                    member.Member + " holds the asset '" + asset.name + "' (" + asset.GetType().Name + "), which the pef form cannot hold; the member is left out.",
+                    path);
+                return null;
+            }
+
+            if (member.IsResourcePath)
+            {
+                return PefResourceValues.ToNode((string)value, path, context);
+            }
+
+            return context.ToNode(value, member.ValueType, path);
+        }
+
+        /// <summary>
+        /// Reads a member value from a node.
+        /// </summary>
+        public static object FromNode(PefParameterMember member, PefNode node, string path, PefValueContext context)
+        {
+            if (member.IsResourcePath)
+            {
+                return PefResourceValues.FromNode(node, path, context);
+            }
+
+            return context.FromNode(node, member.ValueType, path);
+        }
+    }
+
+    /// <summary>
+    /// Maps the parameters of a complex value (a sub-chapter, an audio data, an operation) to a mapping and back (spec 11.3). The members are the
+    /// same as for a data class (<see cref="PefParameterCatalogue"/>). A value is created from its constructor when it has no parameterless one,
+    /// with the members matched to the constructor's parameters by name.
+    /// </summary>
+    internal sealed class PefParameterObjectMapper : IPefObjectMapper
+    {
+        /// <inheritdoc />
+        public PefNode ToMembers(object value, Type type, string path, PefValueContext context)
+        {
+            var set = PefParameterCatalogue.Of(type);
+            set.ThrowIfMalformed();
+
+            var node = PefNode.Mapping();
+            foreach (var member in set.Members)
+            {
+                var memberValue = member.Get(value);
+                if (memberValue == null)
+                {
+                    continue;
+                }
+
+                var child = PefMemberValues.ToNode(member, memberValue, path + "/" + member.Name, context);
+                if (child != null)
+                {
+                    node.Add(member.Name, child);
+                }
+            }
+
+            return node;
+        }
+
+        /// <inheritdoc />
+        public object FromMembers(PefNode members, Type type, string path, PefValueContext context)
+        {
+            var set = PefParameterCatalogue.Of(type);
+            set.ThrowIfMalformed();
+
+            var values = new Dictionary<PefParameterMember, object>();
+            for (var i = 0; i < members.Count; i++)
+            {
+                var key = members.Keys[i];
+                if (!set.TryFind(key, out var member))
+                {
+                    throw new PefValueException(PefValueErrorKind.UnknownName, path + "/" + key, type.Name + " has no parameter '" + key + "'.");
+                }
+
+                values[member] = PefMemberValues.FromNode(member, members.ValueAt(i), path + "/" + key, context);
+            }
+
+            var parameterless = type.GetConstructor(
+                BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance, null, Type.EmptyTypes, null);
+            if (parameterless != null)
+            {
+                var created = parameterless.Invoke(null);
+                foreach (var pair in values)
+                {
+                    pair.Key.Set(created, pair.Value);
+                }
+
+                return created;
+            }
+
+            return CreateFromConstructor(type, values, path);
+        }
+
+        private static object CreateFromConstructor(Type type, Dictionary<PefParameterMember, object> values, string path)
+        {
+            ConstructorInfo best = null;
+            object[] bestArguments = null;
+            var bestUsed = new HashSet<PefParameterMember>();
+
+            foreach (var constructor in type.GetConstructors(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance))
+            {
+                var parameters = constructor.GetParameters();
+                var arguments = new object[parameters.Length];
+                var used = new HashSet<PefParameterMember>();
+                var fits = true;
+
+                for (var i = 0; i < parameters.Length && fits; i++)
+                {
+                    var match = values.Keys.FirstOrDefault(member =>
+                        string.Equals(member.Name, parameters[i].Name, StringComparison.OrdinalIgnoreCase)
+                        && (values[member] == null || parameters[i].ParameterType.IsInstanceOfType(values[member])));
+
+                    if (match != null)
+                    {
+                        arguments[i] = values[match];
+                        used.Add(match);
+                    }
+                    else if (parameters[i].HasDefaultValue)
+                    {
+                        arguments[i] = parameters[i].DefaultValue;
+                    }
+                    else
+                    {
+                        fits = false;
+                    }
+                }
+
+                if (fits && (best == null || used.Count > bestUsed.Count))
+                {
+                    best = constructor;
+                    bestArguments = arguments;
+                    bestUsed = used;
+                }
+            }
+
+            if (best == null)
+            {
+                throw new PefValueException(
+                    PefValueErrorKind.Unsupported, path, type + " has no constructor that takes these parameters.");
+            }
+
+            var created = best.Invoke(bestArguments);
+            foreach (var pair in values.Where(pair => !bestUsed.Contains(pair.Key)))
+            {
+                if (!pair.Key.CanSet)
+                {
+                    throw new PefValueException(PefValueErrorKind.Unsupported, path, pair.Key.Member + " is read-only.");
+                }
+
+                pair.Key.Set(created, pair.Value);
+            }
+
+            return created;
+        }
+    }
+
+    /// <summary>
+    /// Finds the entities of a process by GUID while a process is read (plan task 3.4): an entity reference in a parameter becomes the entity
+    /// object.
+    /// </summary>
+    internal sealed class PefEntityLookup : IPefEntityLookup
+    {
+        private readonly IReadOnlyDictionary<Guid, IEntity> entities;
+
+        /// <summary>
+        /// Creates the lookup over the entities created so far.
+        /// </summary>
+        public PefEntityLookup(IReadOnlyDictionary<Guid, IEntity> entities)
+        {
+            this.entities = entities ?? throw new ArgumentNullException(nameof(entities));
+        }
+
+        /// <inheritdoc />
+        public bool TryGetEntity(Guid id, Type declaredType, out object entity)
+        {
+            if (entities.TryGetValue(id, out var found) && declaredType.IsInstanceOfType(found))
+            {
+                entity = found;
+                return true;
+            }
+
+            entity = null;
+            return false;
+        }
+    }
+}
