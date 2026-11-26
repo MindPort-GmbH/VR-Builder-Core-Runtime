@@ -101,7 +101,23 @@ namespace VRBuilder.Core.Serialization.Pef
             }
 
             AssignDerivedIds(process);
+            MarkPlaceholderSteps(process);
             return process;
+        }
+
+        /// <summary>
+        /// Tells every step whether it holds a placeholder, as the YAML mapper does at load (plan W41a). A step that holds one refuses to start
+        /// (plan W31a, W40), so a JSON load and a YAML load of the same file behave alike.
+        /// </summary>
+        private static void MarkPlaceholderSteps(IProcess process)
+        {
+            Walk(process, (owner, label, index, child) =>
+            {
+                if (child is Step step)
+                {
+                    step.HoldsPlaceholder = Step.UnknownTypeKeysOf(step.Data).Count > 0;
+                }
+            });
         }
 
         private static int VersionOf(JObject root)
