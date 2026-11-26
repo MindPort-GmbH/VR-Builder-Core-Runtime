@@ -81,6 +81,12 @@ namespace VRBuilder.Core.Serialization.Pef
         public Guid? Guid { get; internal set; }
 
         /// <summary>
+        /// The GUID written as <c>id</c> on an entity that also has a slug, where spec section 5.1 says the id is ignored. The join
+        /// uses it only when the slug is lost to a duplicate (requirement W16). Null when there is no valid id, or no slug.
+        /// </summary>
+        public Guid? WrittenId { get; internal set; }
+
+        /// <summary>
         /// The name. Empty when the name is absent (for an optional name, or a missing required one that the reader recovers from).
         /// </summary>
         public string Name { get; internal set; } = string.Empty;

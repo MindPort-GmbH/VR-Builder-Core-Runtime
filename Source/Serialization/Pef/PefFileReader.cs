@@ -604,6 +604,10 @@ namespace VRBuilder.Core.Serialization.Pef
                         "The " + KindName(kind) + " has both a 'slug' and an 'id'; the id is ignored.",
                         idNode.Line,
                         idNode.Column);
+                    if (idNode.Kind == PefNodeKind.Text && PefKeyGrammar.TryParseGuid(idNode.AsText, out var writtenId))
+                    {
+                        entity.WrittenId = writtenId;
+                    }
                 }
 
                 if (hasSlug)
