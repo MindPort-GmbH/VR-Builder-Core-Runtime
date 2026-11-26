@@ -2401,7 +2401,8 @@ namespace VRBuilder.Core.Serialization.Pef.ThirdParty.YamlDotNet.Core
                     }
                     if (flowLevel > 0 && cursor.LineOffset < currentIndent)
                     {
-                        throw new InvalidOperationException();
+                        // VRB patch: a clear message in place of a bare InvalidOperationException (same refusal, same position).
+                        throw new SyntaxErrorException(cursor.Mark(), cursor.Mark(),"A continuation line of a plain scalar in a flow collection must be indented past the block indentation.");
                     }
                     // Copy the character.
 
