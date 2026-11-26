@@ -199,15 +199,18 @@ namespace VRBuilder.Core.Serialization.Pef
             return created;
         }
 
+        /// <summary>
+        /// The parameters of a behaviour or condition in the model. The reference step sets them for every entity in the model, so a
+        /// missing value is an internal error and not a file error.
+        /// </summary>
         private static PefNode ParamsOf(PefJoinEntity entity)
         {
-            if (entity.ResolvedParams != null)
+            if (entity.ResolvedParams == null)
             {
-                return entity.ResolvedParams;
+                throw new InvalidOperationException("The parameters of a " + entity.Kind + " in the model were not resolved (internal error).");
             }
 
-            var raw = entity.Raw;
-            return raw.Params == null ? PefNode.Mapping() : PefNodeCopy.Clone(raw.Params);
+            return entity.ResolvedParams;
         }
 
         private static void AddUnplaced(PefDocument document, PefEntity entity)
