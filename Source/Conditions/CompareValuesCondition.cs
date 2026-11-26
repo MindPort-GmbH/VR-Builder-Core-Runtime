@@ -8,6 +8,7 @@ using VRBuilder.Core.Properties.Operations;
 using VRBuilder.Core.SceneObjects;
 using VRBuilder.Core.UI.SelectableValues;
 using VRBuilder.Core.Utils;
+using VRBuilder.Core.Serialization.Pef;
 
 namespace VRBuilder.Core.Conditions
 {
@@ -16,6 +17,9 @@ namespace VRBuilder.Core.Conditions
     /// </summary>
     [DataContract(IsReference = true)]
     [HelpLink("https://www.mindport.co/vr-builder-tutorials/states-data-add-on")]
+    [ProcessTypeKey("[VRB]Conditions.CompareValuesFloat", typeof(CompareValuesCondition<float>))]
+    [ProcessTypeKey("[VRB]Conditions.CompareValuesString", typeof(CompareValuesCondition<string>))]
+    [ProcessTypeKey("[VRB]Conditions.CompareValuesBool", typeof(CompareValuesCondition<bool>))]
     public class CompareValuesCondition<T> : Condition<CompareValuesCondition<T>.EntityData> where T : IEquatable<T>, IComparable<T>
     {
         /// <summary>

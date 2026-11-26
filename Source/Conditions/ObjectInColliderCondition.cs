@@ -10,6 +10,7 @@ using VRBuilder.Core.Properties;
 using VRBuilder.Core.SceneObjects;
 using VRBuilder.Core.Settings;
 using VRBuilder.Core.Utils;
+using VRBuilder.Core.Serialization.Pef;
 
 namespace VRBuilder.Core.Conditions
 {
@@ -18,6 +19,7 @@ namespace VRBuilder.Core.Conditions
     /// </summary>
     [DataContract(IsReference = true)]
     [HelpLink("https://mindport-gmbh.github.io/VR-Builder-Documentation/articles/core/objects-in-collider-condition.html?utm_source=unity_editor&utm_medium=referral&utm_campaign=from_unity&utm_id=from_unity")]
+    [ProcessTypeKey("[VRB]Conditions.ObjectInCollider")]
     public class ObjectInColliderCondition : Condition<ObjectInColliderCondition.EntityData>
     {
         /// <summary>

@@ -6,6 +6,7 @@ using VRBuilder.Core.Attributes;
 using VRBuilder.Core.Properties;
 using VRBuilder.Core.SceneObjects;
 using VRBuilder.Core.Utils;
+using VRBuilder.Core.Serialization.Pef;
 
 namespace VRBuilder.Core.Conditions
 {
@@ -14,6 +15,7 @@ namespace VRBuilder.Core.Conditions
     /// </summary>
     [DataContract(IsReference = true)]
     [HelpLink("https://mindport-gmbh.github.io/VR-Builder-Documentation/articles/core/object-nearby-condition.html?utm_source=unity_editor&utm_medium=referral&utm_campaign=from_unity&utm_id=from_unity")]
+    [ProcessTypeKey("[VRB]Conditions.ObjectInRange")]
     public class ObjectInRangeCondition : Condition<ObjectInRangeCondition.EntityData>
     {
         /// <summary>

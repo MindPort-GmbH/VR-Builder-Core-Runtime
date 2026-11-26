@@ -10,6 +10,7 @@ using VRBuilder.Core.Localization;
 using VRBuilder.Core.Settings;
 using VRBuilder.Core.TextToSpeech.Providers;
 using VRBuilder.Core.Utils.Audio;
+using VRBuilder.Core.Serialization.Pef;
 
 namespace VRBuilder.Core.TextToSpeech
 {
@@ -18,6 +19,7 @@ namespace VRBuilder.Core.TextToSpeech
     /// </summary>
     [DataContract(IsReference = true)]
     [Attributes.DisplayName("Play Text to Speech")]
+    [ProcessTypeKey("[VRB]Audio.TextToSpeech")]
     public class TextToSpeechAudio : TextToSpeechContent, IAudioData
     {
         private bool isReady;

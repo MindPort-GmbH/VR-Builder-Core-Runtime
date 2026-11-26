@@ -6,6 +6,7 @@ using System.Runtime.Serialization;
 using UnityEngine.Scripting;
 using VRBuilder.Core.Attributes;
 using VRBuilder.Core.Cloning;
+using VRBuilder.Core.Serialization.Pef;
 
 namespace VRBuilder.Core.Behaviors
 {
@@ -13,6 +14,7 @@ namespace VRBuilder.Core.Behaviors
     /// This behavior sets the next chapter to an arbitrary chapter and immediately aborts the current chapter.
     /// </summary>
     [DataContract(IsReference = true)]
+    [ProcessTypeKey("[VRB]Behaviors.GoToChapter")]
     public class GoToChapterBehavior : Behavior<GoToChapterBehavior.EntityData>
     {
         /// <summary>

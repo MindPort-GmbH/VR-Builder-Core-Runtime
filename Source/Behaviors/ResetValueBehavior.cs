@@ -7,6 +7,7 @@ using VRBuilder.Core.Attributes;
 using VRBuilder.Core.Properties;
 using VRBuilder.Core.SceneObjects;
 using VRBuilder.Core.Utils;
+using VRBuilder.Core.Serialization.Pef;
 
 namespace VRBuilder.Core.Behaviors
 {
@@ -15,6 +16,7 @@ namespace VRBuilder.Core.Behaviors
     /// </summary>
     [DataContract(IsReference = true)]
     [HelpLink("https://www.mindport.co/vr-builder-tutorials/states-data-add-on")]
+    [ProcessTypeKey("[VRB]Behaviors.ResetValue")]
     public class ResetValueBehavior : Behavior<ResetValueBehavior.EntityData>
     {
         /// <summary>
