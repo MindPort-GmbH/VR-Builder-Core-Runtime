@@ -49,6 +49,11 @@ namespace VRBuilder.Core.Serialization.Pef
     internal static class PefLayoutCells
     {
         /// <summary>
+        /// The largest number of cells a step may lie from the start step (in either direction). A position beyond it has no cell here.
+        /// </summary>
+        internal const int MaxCellOffset = 1_000_000_000;
+
+        /// <summary>
         /// The cells of the steps of one chapter, counted from its start step. Each offset is divided by <paramref name="spacing"/>
         /// and rounded half away from zero; y is negated, because a larger canvas y is lower. A step whose cell is taken, by the start
         /// step or by an earlier step, moves to the nearest free cell: rings of Manhattan distance around the wanted cell are tried
@@ -64,6 +69,21 @@ namespace VRBuilder.Core.Serialization.Pef
         /// <exception cref="ArgumentOutOfRangeException">The spacing is not a positive finite number.</exception>
         /// <exception cref="ArgumentException">A position is not finite, a step is given twice, or the start step is not among them.</exception>
         public static IReadOnlyDictionary<Guid, PefLayoutCell> FromPositions(IEnumerable<PefLayoutPosition> positions, Guid startStep, double spacing)
+        {
+            return FromPositions(positions, startStep, spacing, null);
+        }
+
+        /// <summary>
+        /// As <see cref="FromPositions(IEnumerable{PefLayoutPosition}, Guid, double)"/>, but some steps already have their cells: each of
+        /// <paramref name="fixedCells"/> is taken and is not returned. The steps of <paramref name="fixedCells"/> must not be among
+        /// <paramref name="positions"/>. Steps without a fixed cell get the nearest free cell, so they never share one with a fixed step.
+        /// </summary>
+        /// <exception cref="ArgumentException">As above, and a fixed step is also among the positions.</exception>
+        public static IReadOnlyDictionary<Guid, PefLayoutCell> FromPositions(
+            IEnumerable<PefLayoutPosition> positions,
+            Guid startStep,
+            double spacing,
+            IEnumerable<KeyValuePair<Guid, PefLayoutCell>> fixedCells)
         {
             if (positions == null)
             {
@@ -100,13 +120,26 @@ namespace VRBuilder.Core.Serialization.Pef
                 throw new ArgumentException("The start step " + startStep.ToString("D") + " is not among the positions.", nameof(positions));
             }
 
+            var taken = new HashSet<PefLayoutCell> { PefLayoutCell.Origin };
+            if (fixedCells != null)
+            {
+                foreach (KeyValuePair<Guid, PefLayoutCell> fixedCell in fixedCells)
+                {
+                    if (seen.Contains(fixedCell.Key))
+                    {
+                        throw new ArgumentException("The step " + fixedCell.Key.ToString("D") + " has a fixed cell and is also among the positions.", nameof(fixedCells));
+                    }
+
+                    taken.Add(fixedCell.Value);
+                }
+            }
+
             var origin = all.First(position => position.Step == startStep);
             var ordered = all
                 .Where(position => position.Step != startStep)
                 .OrderBy(position => position.Key, Comparer<string>.Create(PefLayoutKeys.Compare))
                 .ToList();
 
-            var taken = new HashSet<PefLayoutCell> { PefLayoutCell.Origin };
             var cursors = new Dictionary<PefLayoutCell, Cursor>();
             var rings = new RingCache();
             var result = new Dictionary<Guid, PefLayoutCell>();
@@ -127,7 +160,7 @@ namespace VRBuilder.Core.Serialization.Pef
         private static int CellOf(double offset)
         {
             var rounded = Math.Round(offset, MidpointRounding.AwayFromZero);
-            if (Math.Abs(rounded) > 1_000_000_000)
+            if (Math.Abs(rounded) > MaxCellOffset)
             {
                 throw new ArgumentOutOfRangeException("positions", "A position is more than a billion cells from the start step.");
             }
