@@ -219,7 +219,7 @@ namespace VRBuilder.Core.Configuration
         {
             int index = path.LastIndexOf("/");
             string processFolder = path.Substring(0, index);
-            string processName = ProcessFileResolver.GetProcessNameFromPath(path);
+            string processName = ProcessFileResolver.GetJsonProcessName(path);
             string manifestPath = $"{processFolder}/{ManifestFileName}.{Serializer.FileFormat}";
 
             IProcessAssetManifest manifest;
