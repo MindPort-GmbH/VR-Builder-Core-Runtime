@@ -183,30 +183,10 @@ namespace VRBuilder.Core.Configuration
         {
             try
             {
-                if (string.IsNullOrEmpty(path))
-                {
-                    throw new ArgumentException("Given path is null or empty!");
-                }
-
-                int index = path.LastIndexOf("/");
-                string processFolder = path.Substring(0, index);
-                string processName = GetProcessNameFromPath(path);
-                string manifestPath = $"{processFolder}/{ManifestFileName}.{Serializer.FileFormat}";
-
-                IProcessAssetManifest manifest;
-
-#if !UNITY_EDITOR && UNITY_WEBGL
-                manifest = FetchManifestWebGL(processName, manifestPath);
-#else
-                manifest = await FetchManifest(processName, manifestPath);
-#endif
-                IProcessAssetStrategy assetStrategy = ReflectionUtils.CreateInstanceOfType(ReflectionUtils.GetConcreteImplementationsOf<IProcessAssetStrategy>().FirstOrDefault(type => type.FullName == manifest.AssetStrategyTypeName)) as IProcessAssetStrategy;
-
-                string processAssetPath = $"{processFolder}/{manifest.ProcessFileName}.{Serializer.FileFormat}";
-                byte[] processData = await FileManager.Read(processAssetPath);
-                List<byte[]> additionalData = await GetAdditionalProcessData(processFolder, manifest);
-
-                return assetStrategy.GetProcessFromSerializedData(processData, additionalData, Serializer);
+                // Plan W49: the YAML root is tried first on every platform, by reading it. When it does not load, the JSON process is loaded as before.
+                return await ProcessLoadOrder.LoadAsync(ProcessFileSource, path, new ProcessSerializerV5(null, null),
+                    () => LoadJsonProcessAsync(path),
+                    message => Debug.LogWarning(message, LogContext()));
             }
             catch (Exception exception)
             {
@@ -214,6 +194,48 @@ namespace VRBuilder.Core.Configuration
             }
 
             return null;
+        }
+
+        /// <summary>
+        /// The game object that YAML load warnings are logged against. Null when no runtime configurator is set, so the warning still goes out and
+        /// the JSON fallback never depends on it.
+        /// </summary>
+        private static UnityEngine.Object LogContext()
+        {
+            try
+            {
+                return RuntimeConfigurator.Instance.gameObject;
+            }
+            catch (Exception)
+            {
+                return null;
+            }
+        }
+
+        /// <summary>
+        /// Loads the JSON process of a stored path through its manifest and asset strategy, as before the YAML format.
+        /// </summary>
+        private async Task<IProcess> LoadJsonProcessAsync(string path)
+        {
+            int index = path.LastIndexOf("/");
+            string processFolder = path.Substring(0, index);
+            string processName = ProcessFileResolver.GetProcessNameFromPath(path);
+            string manifestPath = $"{processFolder}/{ManifestFileName}.{Serializer.FileFormat}";
+
+            IProcessAssetManifest manifest;
+
+#if !UNITY_EDITOR && UNITY_WEBGL
+            manifest = FetchManifestWebGL(processName, manifestPath);
+#else
+            manifest = await FetchManifest(processName, manifestPath);
+#endif
+            IProcessAssetStrategy assetStrategy = ReflectionUtils.CreateInstanceOfType(ReflectionUtils.GetConcreteImplementationsOf<IProcessAssetStrategy>().FirstOrDefault(type => type.FullName == manifest.AssetStrategyTypeName)) as IProcessAssetStrategy;
+
+            string processAssetPath = $"{processFolder}/{manifest.ProcessFileName}.{Serializer.FileFormat}";
+            byte[] processData = await FileManager.Read(processAssetPath);
+            List<byte[]> additionalData = await GetAdditionalProcessData(processFolder, manifest);
+
+            return assetStrategy.GetProcessFromSerializedData(processData, additionalData, Serializer);
         }
 
         private async Task<List<byte[]>> GetAdditionalProcessData(string processFolder, IProcessAssetManifest manifest)
@@ -269,14 +291,9 @@ namespace VRBuilder.Core.Configuration
             return manifest;
         }
 
-        private static string GetProcessNameFromPath(string path)
-        {
-            int slashIndex = path.LastIndexOf('/');
-            string fileName = path.Substring(slashIndex + 1);
-            int pointIndex = fileName.LastIndexOf('.');
-            fileName = fileName.Substring(0, pointIndex);
-
-            return fileName;
-        }
+        /// <summary>
+        /// Where process files are read from. Asynchronous on every platform; no synchronous file IO.
+        /// </summary>
+        private static IProcessFileSource ProcessFileSource { get; } = new FileManagerProcessFileSource();
     }
 }

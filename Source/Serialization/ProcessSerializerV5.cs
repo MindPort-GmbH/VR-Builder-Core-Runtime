@@ -131,8 +131,20 @@ namespace VRBuilder.Core.Serialization
                 return PefJsonImport.Import(data, message => Debug.LogWarning(message));
             }
 
+            return ProcessFromPef(RootFileName, data, name => (byte[])null);
+        }
+
+        /// <summary>
+        /// Reads a process from pef text with a strict read (spec 14.2): the runtime loads a process only when it has no error. Each part the root
+        /// lists is given by <paramref name="loadPart"/>, which returns null for a part that is missing (plan 7.3, R19).
+        /// </summary>
+        /// <param name="rootFileName">The plain file name of the root, used in diagnostics.</param>
+        /// <param name="data">The bytes of the root.</param>
+        /// <param name="loadPart">Returns the bytes of a part by its plain file name, or null.</param>
+        internal IProcess ProcessFromPef(string rootFileName, byte[] data, Func<string, byte[]> loadPart)
+        {
             // Strict: the runtime loads a process only when it has no error (spec 14.2). The editor reads leniently through its own loader.
-            PefReadResult read = PefProcessReader.Read(RootFileName, data, name => (byte[])null, PefReadMode.Strict);
+            PefReadResult read = PefProcessReader.Read(rootFileName, data, loadPart, PefReadMode.Strict);
             if (read.HasErrors)
             {
                 throw new InvalidDataException("The process does not load:" + Environment.NewLine
