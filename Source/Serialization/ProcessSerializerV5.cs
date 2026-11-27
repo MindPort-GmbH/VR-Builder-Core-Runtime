@@ -18,7 +18,7 @@ namespace VRBuilder.Core.Serialization
     /// JSON file when the first byte of the input is <c>{</c>; a process is written as pef, in canonical form. Entities other than processes (steps,
     /// chapters, manifests) still go through the V4 JSON serializer, which this serializer does not change.
     /// </summary>
-    public class ProcessSerializerV5 : IProcessSerializer
+    public partial class ProcessSerializerV5 : IProcessSerializer
     {
         /// <summary>
         /// The plain file name the root of a process is read and written under. The name is used in diagnostics only.
