@@ -23,6 +23,7 @@ namespace VRBuilder.Core.Serialization.Pef
         private readonly Dictionary<string, Type> typesByKey;
         private readonly Dictionary<Type, string> keysByType;
         private readonly Dictionary<Type, List<ProcessTypeRegistryError>> problemsByType;
+        private readonly Dictionary<string, List<ProcessTypeRegistryError>> problemsByKey;
 
         /// <summary>
         /// Builds the registry from the given types. Types without a <see cref="ProcessTypeKeyAttribute"/> are ignored. Strict: any key
@@ -33,11 +34,12 @@ namespace VRBuilder.Core.Serialization.Pef
         /// <exception cref="ArgumentException">The list holds a null entry.</exception>
         /// <exception cref="ProcessTypeRegistryException">Any type key problem was found. <see cref="ProcessTypeRegistryException.Errors"/> lists all of them.</exception>
         public ProcessTypeRegistry(IEnumerable<Type> types)
-            : this(types, null, tolerant: false)
+            : this(types, null, tolerant: false, isCore: ProcessTypeSource.IsCoreType)
         {
         }
 
-        private ProcessTypeRegistry(IEnumerable<Type> types, IEnumerable<ProcessTypeRegistrySkippedSource> skipped, bool tolerant)
+        private ProcessTypeRegistry(IEnumerable<Type> types, IEnumerable<ProcessTypeRegistrySkippedSource> skipped, bool tolerant,
+            Func<Type, bool> isCore)
         {
             if (types == null)
             {
@@ -61,7 +63,7 @@ namespace VRBuilder.Core.Serialization.Pef
                 }
             }
 
-            CheckDuplicateKeys(entries, errors, blame);
+            CheckDuplicateKeys(entries, errors, blame, isCore);
             CheckKeysPerType(entries, errors, blame);
 
             if (errors.Count > 0 && !tolerant)
@@ -70,9 +72,11 @@ namespace VRBuilder.Core.Serialization.Pef
             }
 
             // A tolerant build leaves out every type that carries a problem, with all its keys, so no key of a faulty type is ever answered.
-            // Removing entries cannot create a duplicate, so the remaining keys are unique.
+            // A duplicate that a core holder keeps leaves out only the other holders. Removing entries cannot create a duplicate, so the
+            // remaining keys are unique.
             LeftOut = tolerant ? errors.AsReadOnly() : new List<ProcessTypeRegistryError>().AsReadOnly();
             problemsByType = blame;
+            problemsByKey = ProblemsByKey(errors, entries, blame);
 
             typesByKey = new Dictionary<string, Type>(StringComparer.Ordinal);
             keysByType = new Dictionary<Type, string>();
@@ -120,7 +124,8 @@ namespace VRBuilder.Core.Serialization.Pef
 
         /// <summary>
         /// Builds a registry like <see cref="FromTypeSources"/>, but tolerant: a type with a key problem is left out and reported in
-        /// <see cref="LeftOut"/>, and the other types are registered (plan W47). Never throws for a key problem.
+        /// <see cref="LeftOut"/>, and the other types are registered (plan W47). When a key is declared by exactly one core type and by
+        /// other types, the core type keeps it and only the others are left out (plan W48a). Never throws for a key problem.
         /// </summary>
         /// <exception cref="ArgumentNullException"><paramref name="sources"/> is null.</exception>
         /// <exception cref="ArgumentException">The list holds a null entry.</exception>
@@ -214,6 +219,20 @@ namespace VRBuilder.Core.Serialization.Pef
         }
 
         /// <summary>
+        /// The problems a tolerant build reported for a key that the registry does not answer: the problems that name the key, and those of
+        /// the types that carry it. Empty when the key is answered or no problem concerns it.
+        /// </summary>
+        internal IReadOnlyList<ProcessTypeRegistryError> ProblemsOfKey(string key)
+        {
+            if (key != null && !typesByKey.ContainsKey(key) && problemsByKey.TryGetValue(key, out var problems))
+            {
+                return problems.AsReadOnly();
+            }
+
+            return new List<ProcessTypeRegistryError>().AsReadOnly();
+        }
+
+        /// <summary>
         /// The keyed types whose full name, without assembly, is the given name (plan B5). Several types of one name are possible in
         /// different assemblies; the caller decides what that means.
         /// </summary>
@@ -232,6 +251,7 @@ namespace VRBuilder.Core.Serialization.Pef
 
             var types = new List<Type>();
             var skipped = new List<ProcessTypeRegistrySkippedSource>();
+            var coreByType = new Dictionary<Type, bool>();
             foreach (var source in sources)
             {
                 if (source == null)
@@ -239,13 +259,22 @@ namespace VRBuilder.Core.Serialization.Pef
                     throw new ArgumentException("The list of sources holds a null entry.", nameof(sources));
                 }
 
-                types.AddRange(LoadSource(source, skipped));
+                List<Type> loaded = LoadSource(source, skipped);
+                types.AddRange(loaded);
+                if (source.CoreTest != null)
+                {
+                    foreach (var type in loaded)
+                    {
+                        coreByType[type] = source.CoreTest(type);
+                    }
+                }
             }
 
-            return new ProcessTypeRegistry(types, skipped, tolerant);
+            Func<Type, bool> isCore = type => coreByType.TryGetValue(type, out var core) ? core : ProcessTypeSource.IsCoreType(type);
+            return new ProcessTypeRegistry(types, skipped, tolerant, isCore);
         }
 
-        private static IEnumerable<Type> LoadSource(ProcessTypeSource source, List<ProcessTypeRegistrySkippedSource> skipped)
+        private static List<Type> LoadSource(ProcessTypeSource source, List<ProcessTypeRegistrySkippedSource> skipped)
         {
             List<Type> loaded;
             string reason = null;
@@ -294,7 +323,8 @@ namespace VRBuilder.Core.Serialization.Pef
             ProcessTypeRegistryError error, IEnumerable<Type> carriers)
         {
             errors.Add(error);
-            foreach (var carrier in carriers.Distinct())
+            error.LeftOutTypes = carriers.Distinct().ToList().AsReadOnly();
+            foreach (var carrier in error.LeftOutTypes)
             {
                 if (!blame.TryGetValue(carrier, out var list))
                 {
@@ -304,6 +334,47 @@ namespace VRBuilder.Core.Serialization.Pef
 
                 list.Add(error);
             }
+        }
+
+        /// <summary>
+        /// Indexes the problems by key: a problem that names the key, and every problem of a type that carries an entry with the key. A key with no
+        /// problem has no entry.
+        /// </summary>
+        private static Dictionary<string, List<ProcessTypeRegistryError>> ProblemsByKey(List<ProcessTypeRegistryError> errors, List<Entry> entries,
+            Dictionary<Type, List<ProcessTypeRegistryError>> blame)
+        {
+            var byKey = new Dictionary<string, List<ProcessTypeRegistryError>>(StringComparer.Ordinal);
+            void Add(string key, ProcessTypeRegistryError error)
+            {
+                if (!byKey.TryGetValue(key, out var list))
+                {
+                    list = new List<ProcessTypeRegistryError>();
+                    byKey.Add(key, list);
+                }
+
+                if (!list.Contains(error))
+                {
+                    list.Add(error);
+                }
+            }
+
+            foreach (var error in errors.Where(error => error.Key != null))
+            {
+                Add(error.Key, error);
+            }
+
+            foreach (var entry in entries)
+            {
+                if (blame.TryGetValue(entry.Attributed, out var carrierErrors))
+                {
+                    foreach (var error in carrierErrors)
+                    {
+                        Add(entry.Key, error);
+                    }
+                }
+            }
+
+            return byKey;
         }
 
         private static void Examine(Type type, List<ProcessTypeRegistryError> errors, Dictionary<Type, List<ProcessTypeRegistryError>> blame,
@@ -383,18 +454,100 @@ namespace VRBuilder.Core.Serialization.Pef
             }
         }
 
+        /// <summary>
+        /// Reports every key that more than one type declares. Plan W48a: when exactly one holder is a core type and the others are not, the core
+        /// holder keeps the key and only the others are left out. Otherwise (two core holders, or only non-core holders) every holder is left out.
+        /// </summary>
         private static void CheckDuplicateKeys(List<Entry> entries, List<ProcessTypeRegistryError> errors,
-            Dictionary<Type, List<ProcessTypeRegistryError>> blame)
+            Dictionary<Type, List<ProcessTypeRegistryError>> blame, Func<Type, bool> isCore)
         {
-            var groups = entries.GroupBy(entry => entry.Key, StringComparer.Ordinal).Where(group => group.Count() > 1);
-            foreach (var group in groups)
+            var groups = entries.GroupBy(entry => entry.Key, StringComparer.Ordinal).Where(group => group.Count() > 1).ToList();
+            var holdersOf = groups.Select(group => group.Select(entry => entry.Attributed).Distinct().ToList()).ToList();
+
+            // A core type keeps a key only while it is sound: a core type with any other problem is out whole (plan W48b), so it cannot keep the key.
+            // The faults known so far are the attribute faults and the types with two keys; the duplicates are decided against them.
+            var faulty = new HashSet<Type>(blame.Keys);
+            foreach (var type in TypesWithTwoKeys(entries))
             {
+                faulty.Add(type);
+            }
+
+            // A group without a keeper leaves out its core holders, which can make an earlier keeper faulty. The decision repeats until nothing changes.
+            bool grew;
+            do
+            {
+                grew = false;
+                for (int i = 0; i < groups.Count; i++)
+                {
+                    if (KeeperOf(holdersOf[i], isCore, faulty) != null)
+                    {
+                        continue;
+                    }
+
+                    foreach (var holder in holdersOf[i].Where(isCore))
+                    {
+                        grew |= faulty.Add(holder);
+                    }
+                }
+            }
+            while (grew);
+
+            for (int i = 0; i < groups.Count; i++)
+            {
+                var group = groups[i];
+                var holders = holdersOf[i];
                 var types = group.SelectMany(entry => new[] { entry.Target, entry.Attributed }).Distinct().ToList();
+                var keeper = KeeperOf(holders, isCore, faulty);
+                if (keeper != null)
+                {
+                    var others = holders.Where(holder => holder != keeper).ToList();
+                    AddError(errors, blame, new ProcessTypeRegistryError(
+                        ProcessTypeRegistryErrorKind.DuplicateKey, group.Key, types,
+                        $"Type key '{group.Key}' is declared {group.Count()} times, by {Describe(keeper)} (a core type, which keeps the key "
+                        + $"in a tolerant registry) and by {SortedNames(others)}."),
+                        others);
+                    continue;
+                }
+
                 AddError(errors, blame, new ProcessTypeRegistryError(
                     ProcessTypeRegistryErrorKind.DuplicateKey, group.Key, types,
-                    $"Type key '{group.Key}' is declared {group.Count()} times, by {string.Join(", ", types.Select(Describe))}."),
-                    group.Select(entry => entry.Attributed));
+                    $"Type key '{group.Key}' is declared {group.Count()} times, by {SortedNames(holders)}. None of them keeps the key."),
+                    holders);
             }
+        }
+
+        /// <summary>
+        /// The holder that keeps a duplicated key (plan W48a), or null. A keeper exists when the group has more than one holder, exactly one of
+        /// them is a core type, and that core type is sound. The other holders are then not core.
+        /// </summary>
+        private static Type KeeperOf(List<Type> holders, Func<Type, bool> isCore, HashSet<Type> faulty)
+        {
+            var coreHolders = holders.Where(holder => isCore(holder)).ToList();
+            if (holders.Count > 1 && coreHolders.Count == 1 && !faulty.Contains(coreHolders[0]))
+            {
+                return coreHolders[0];
+            }
+
+            return null;
+        }
+
+        /// <summary>
+        /// The attributed types of the types that declare two different keys (the blame of <see cref="CheckKeysPerType"/>).
+        /// </summary>
+        private static IEnumerable<Type> TypesWithTwoKeys(List<Entry> entries)
+        {
+            return entries.GroupBy(entry => entry.Target)
+                .Where(group => group.Select(entry => entry.Key).Distinct(StringComparer.Ordinal).Count() > 1)
+                .SelectMany(group => group.Select(entry => entry.Attributed))
+                .ToList();
+        }
+
+        /// <summary>
+        /// The names of the types in a stable order, so a report does not depend on the order the types were examined.
+        /// </summary>
+        private static string SortedNames(IEnumerable<Type> types)
+        {
+            return string.Join(", ", types.Select(Describe).OrderBy(name => name, StringComparer.Ordinal));
         }
 
         private static void CheckKeysPerType(List<Entry> entries, List<ProcessTypeRegistryError> errors,

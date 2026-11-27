@@ -30,8 +30,8 @@ namespace VRBuilder.Core.Serialization.Pef
         /// Creates the exception for types without a usable key, some of which a tolerant registry left out because of a key problem.
         /// </summary>
         /// <param name="types">The refused types. Duplicates are removed.</param>
-        /// <param name="problems">The problems of the refused types that a tolerant registry left out (see <see cref="ProcessTypeRegistry.ProblemsOf"/>).
-        /// A type that none of them names has no key at all. Null means none.</param>
+        /// <param name="problems">The problems of the refused types that a tolerant registry left out (the problems of
+        /// <see cref="ProcessTypeRegistry.LeftOut"/> that concern them). A type that none of them leaves out has no key at all. Null means none.</param>
         /// <exception cref="ArgumentNullException"><paramref name="types"/> is null.</exception>
         public MissingTypeKeyException(IEnumerable<Type> types, IEnumerable<ProcessTypeRegistryError> problems)
             : base(Describe(
@@ -55,9 +55,10 @@ namespace VRBuilder.Core.Serialization.Pef
         private static string Describe(IEnumerable<Type> types, IReadOnlyList<ProcessTypeRegistryError> problems)
         {
             var distinct = types.Distinct().ToList();
+            // A type counts as left out only when a problem leaves it out (its carrier), not when a problem merely names it (plan 7.1 review e).
             var keyless = distinct
-                .Where(type => !problems.Any(problem => problem.Types.Any(named => named == type
-                    || (type.IsGenericType && named == type.GetGenericTypeDefinition()))))
+                .Where(type => !problems.Any(problem => problem.LeftOutTypes.Any(carrier => carrier == type
+                    || (type.IsGenericType && carrier == type.GetGenericTypeDefinition()))))
                 .Select(type => type.FullName)
                 .OrderBy(name => name, StringComparer.Ordinal)
                 .ToList();

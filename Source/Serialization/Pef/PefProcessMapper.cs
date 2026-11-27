@@ -175,6 +175,21 @@ namespace VRBuilder.Core.Serialization.Pef
         internal static class Shared
         {
             /// <summary>
+            /// The placeholder reason for a key the registry does not answer. A key that a tolerant registry left out names the problem and the other
+            /// holders of a duplicate (plan W48c); any other key is simply unknown.
+            /// </summary>
+            public static string UnknownKeyReason(ProcessTypeRegistry registry, string key)
+            {
+                var problems = registry.ProblemsOfKey(key);
+                if (problems.Count == 0)
+                {
+                    return "the key is not a type key the registry knows.";
+                }
+
+                return "the registry left the key out (" + string.Join("; ", problems.Select(problem => problem.Kind + ": " + problem.Message)) + ").";
+            }
+
+            /// <summary>
             /// The name of an entity's data as the runtime shows it, or "" when there is none or its getter throws (plan mapping rules, Name).
             /// </summary>
             public static string NameOf(object data)
@@ -1371,13 +1386,13 @@ namespace VRBuilder.Core.Serialization.Pef
                     var original = OriginalTypeName(key, raw);
                     if (original == null)
                     {
-                        return Keep(entity, name, raw, placeholderFor(key), "UnknownType", "the key is not a type key the registry knows.");
+                        return Keep(entity, name, raw, placeholderFor(key), "UnknownType", Shared.UnknownKeyReason(registry, key));
                     }
 
                     var installed = InstalledTypesNamed(original);
                     if (installed.Count == 0)
                     {
-                        return Keep(entity, name, raw, placeholderFor(key), "UnknownType", "the key is not a type key the registry knows.");
+                        return Keep(entity, name, raw, placeholderFor(key), "UnknownType", Shared.UnknownKeyReason(registry, key));
                     }
 
                     if (installed.Count > 1)

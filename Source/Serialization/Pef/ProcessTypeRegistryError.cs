@@ -14,6 +14,7 @@ namespace VRBuilder.Core.Serialization.Pef
             Key = key;
             Types = types;
             Message = message;
+            LeftOutTypes = new List<Type>().AsReadOnly();
         }
 
         /// <summary>
@@ -35,6 +36,13 @@ namespace VRBuilder.Core.Serialization.Pef
         /// A readable line for this error.
         /// </summary>
         public string Message { get; }
+
+        /// <summary>
+        /// The types this error actually leaves out of a tolerant registry: the carriers of the key or of the malformed attribute, and for a duplicate
+        /// the holders that are not kept. Usually a subset of <see cref="Types"/>; a closed type named in <see cref="Types"/> is not in this list.
+        /// Set for strict builds too, where the build throws with these errors instead of leaving the types out.
+        /// </summary>
+        internal IReadOnlyList<Type> LeftOutTypes { get; set; }
 
         /// <inheritdoc />
         public override string ToString()

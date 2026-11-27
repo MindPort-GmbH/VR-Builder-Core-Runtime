@@ -90,17 +90,23 @@ namespace VRBuilder.Core.Serialization
         }
 
         /// <summary>
+        /// Builds the tolerant registry of the loaded assemblies. Tests replace it to supply types with key problems.
+        /// </summary>
+        internal static Func<ProcessTypeRegistry> BuildTolerantRegistry = ProcessTypeRegistry.FromLoadedAssembliesTolerant;
+
+        /// <summary>
         /// Builds the default registry tolerantly (plan W47): a type with a key problem is left out, and the problems are reported in one warning
-        /// that names each of them. The report comes once per build, which is once per session because the result is cached. A save that holds
-        /// a left-out type is refused later, naming it.
+        /// that names each of them. The report comes once per build, which is once per session because the result is cached. An instance of a
+        /// left-out type makes a save refuse (naming it); a process file that names its key keeps it as a placeholder and saves unchanged (plan W48d).
         /// </summary>
         private static ProcessTypeRegistry BuildDefaultRegistry()
         {
-            ProcessTypeRegistry built = ProcessTypeRegistry.FromLoadedAssembliesTolerant();
+            ProcessTypeRegistry built = BuildTolerantRegistry();
             if (built.LeftOut.Count > 0)
             {
-                Debug.LogWarning($"{built.LeftOut.Count} type key problem(s): the types named here are left out of the process type registry, "
-                    + "and a process that holds one of them cannot be saved. " + string.Join(" ", built.LeftOut.Select(error => error.Message)));
+                Debug.LogWarning($"{built.LeftOut.Count} type key problem(s): the types named here are left out of the process type registry. "
+                    + "A save that holds an instance of one of them is refused, naming it. A process file that names the key of one of them keeps it "
+                    + "as a placeholder and saves unchanged. " + string.Join(" ", built.LeftOut.Select(error => error.Message)));
             }
 
             return built;
