@@ -11,29 +11,33 @@ namespace VRBuilder.Core.Serialization.Pef
     /// Keys are compared exactly (ordinal, case-sensitive).
     /// </summary>
     /// <remarks>
-    /// A build that finds any key problem refuses: the constructor throws a <see cref="ProcessTypeRegistryException"/> that holds every
-    /// problem found, with each offending type named. No registry with a missing or ambiguous entry is created, so a strict writer
-    /// never writes a key that resolves to the wrong type (plan W12). A source whose types cannot be read completely is not an error
-    /// (plan W32b): it is listed in <see cref="SkippedSources"/> with the reason.
+    /// Two kinds of build exist. A strict build (the constructor, <see cref="FromTypeSources"/>, <see cref="FromAssemblies"/>) refuses on any
+    /// key problem: it throws a <see cref="ProcessTypeRegistryException"/> that holds every problem found, with each offending type named, so
+    /// a strict writer never writes a key that resolves to the wrong type (plan W12). A tolerant build (<see cref="FromTypeSourcesTolerant"/>,
+    /// <see cref="FromLoadedAssembliesTolerant"/>) leaves out every type that has a key problem, keeps every problem in <see cref="LeftOut"/>,
+    /// and builds the registry from the rest (plan W47). A source whose types cannot be read completely is not an error (plan W32b): it is
+    /// listed in <see cref="SkippedSources"/> with the reason.
     /// </remarks>
     public sealed class ProcessTypeRegistry
     {
         private readonly Dictionary<string, Type> typesByKey;
         private readonly Dictionary<Type, string> keysByType;
+        private readonly Dictionary<Type, List<ProcessTypeRegistryError>> problemsByType;
 
         /// <summary>
-        /// Builds the registry from the given types. Types without a <see cref="ProcessTypeKeyAttribute"/> are ignored.
+        /// Builds the registry from the given types. Types without a <see cref="ProcessTypeKeyAttribute"/> are ignored. Strict: any key
+        /// problem refuses the build.
         /// </summary>
         /// <param name="types">The candidate types. A type that appears twice is examined once.</param>
         /// <exception cref="ArgumentNullException"><paramref name="types"/> is null.</exception>
         /// <exception cref="ArgumentException">The list holds a null entry.</exception>
         /// <exception cref="ProcessTypeRegistryException">Any type key problem was found. <see cref="ProcessTypeRegistryException.Errors"/> lists all of them.</exception>
         public ProcessTypeRegistry(IEnumerable<Type> types)
-            : this(types, null)
+            : this(types, null, tolerant: false)
         {
         }
 
-        private ProcessTypeRegistry(IEnumerable<Type> types, IEnumerable<ProcessTypeRegistrySkippedSource> skipped)
+        private ProcessTypeRegistry(IEnumerable<Type> types, IEnumerable<ProcessTypeRegistrySkippedSource> skipped, bool tolerant)
         {
             if (types == null)
             {
@@ -41,6 +45,7 @@ namespace VRBuilder.Core.Serialization.Pef
             }
 
             var errors = new List<ProcessTypeRegistryError>();
+            var blame = new Dictionary<Type, List<ProcessTypeRegistryError>>();
             var entries = new List<Entry>();
             var seen = new HashSet<Type>();
             foreach (var type in types)
@@ -52,21 +57,26 @@ namespace VRBuilder.Core.Serialization.Pef
 
                 if (seen.Add(type))
                 {
-                    Examine(type, errors, entries);
+                    Examine(type, errors, blame, entries);
                 }
             }
 
-            CheckDuplicateKeys(entries, errors);
-            CheckKeysPerType(entries, errors);
+            CheckDuplicateKeys(entries, errors, blame);
+            CheckKeysPerType(entries, errors, blame);
 
-            if (errors.Count > 0)
+            if (errors.Count > 0 && !tolerant)
             {
                 throw new ProcessTypeRegistryException(errors);
             }
 
+            // A tolerant build leaves out every type that carries a problem, with all its keys, so no key of a faulty type is ever answered.
+            // Removing entries cannot create a duplicate, so the remaining keys are unique.
+            LeftOut = tolerant ? errors.AsReadOnly() : new List<ProcessTypeRegistryError>().AsReadOnly();
+            problemsByType = blame;
+
             typesByKey = new Dictionary<string, Type>(StringComparer.Ordinal);
             keysByType = new Dictionary<Type, string>();
-            foreach (var entry in entries)
+            foreach (var entry in entries.Where(entry => !blame.ContainsKey(entry.Attributed)))
             {
                 typesByKey.Add(entry.Key, entry.Target);
                 keysByType.Add(entry.Target, entry.Key);
@@ -84,6 +94,12 @@ namespace VRBuilder.Core.Serialization.Pef
         }
 
         /// <summary>
+        /// The problems a tolerant build left out, in the order the types were examined. Each names the types it concerns. Empty for a
+        /// strict build (which throws instead) and for a tolerant build without problems.
+        /// </summary>
+        public IReadOnlyList<ProcessTypeRegistryError> LeftOut { get; }
+
+        /// <summary>
         /// The sources whose types could not be read completely, with the reason. Their loadable types are still in the registry.
         /// Empty when every source loaded completely.
         /// </summary>
@@ -91,31 +107,26 @@ namespace VRBuilder.Core.Serialization.Pef
 
         /// <summary>
         /// Builds a registry from the types of the given sources. A source that fails to load is listed in <see cref="SkippedSources"/>
-        /// with the reason; its loadable types (a <see cref="ReflectionTypeLoadException"/> keeps them) are still used.
+        /// with the reason; its loadable types (a <see cref="ReflectionTypeLoadException"/> keeps them) are still used. Strict: any key
+        /// problem refuses the build.
         /// </summary>
         /// <exception cref="ArgumentNullException"><paramref name="sources"/> is null.</exception>
         /// <exception cref="ArgumentException">The list holds a null entry.</exception>
         /// <exception cref="ProcessTypeRegistryException">Any type key problem was found.</exception>
         public static ProcessTypeRegistry FromTypeSources(IEnumerable<ProcessTypeSource> sources)
         {
-            if (sources == null)
-            {
-                throw new ArgumentNullException(nameof(sources));
-            }
+            return FromSources(sources, tolerant: false);
+        }
 
-            var types = new List<Type>();
-            var skipped = new List<ProcessTypeRegistrySkippedSource>();
-            foreach (var source in sources)
-            {
-                if (source == null)
-                {
-                    throw new ArgumentException("The list of sources holds a null entry.", nameof(sources));
-                }
-
-                types.AddRange(LoadSource(source, skipped));
-            }
-
-            return new ProcessTypeRegistry(types, skipped);
+        /// <summary>
+        /// Builds a registry like <see cref="FromTypeSources"/>, but tolerant: a type with a key problem is left out and reported in
+        /// <see cref="LeftOut"/>, and the other types are registered (plan W47). Never throws for a key problem.
+        /// </summary>
+        /// <exception cref="ArgumentNullException"><paramref name="sources"/> is null.</exception>
+        /// <exception cref="ArgumentException">The list holds a null entry.</exception>
+        public static ProcessTypeRegistry FromTypeSourcesTolerant(IEnumerable<ProcessTypeSource> sources)
+        {
+            return FromSources(sources, tolerant: true);
         }
 
         /// <summary>
@@ -134,13 +145,22 @@ namespace VRBuilder.Core.Serialization.Pef
         }
 
         /// <summary>
-        /// Builds a registry from every type of the assemblies loaded in the current application domain.
-        /// Call once and keep the result.
+        /// Builds a registry from every type of the assemblies loaded in the current application domain. Strict. Call once and keep the result.
         /// </summary>
         /// <exception cref="ProcessTypeRegistryException">Any type key problem was found.</exception>
         public static ProcessTypeRegistry FromLoadedAssemblies()
         {
             return FromAssemblies(AppDomain.CurrentDomain.GetAssemblies());
+        }
+
+        /// <summary>
+        /// Builds a registry from every type of the assemblies loaded in the current application domain, tolerant: types with a key problem
+        /// are left out and listed in <see cref="LeftOut"/> (plan W47). This is the default registry of the V5 serializer and the cloner.
+        /// Call once and keep the result.
+        /// </summary>
+        public static ProcessTypeRegistry FromLoadedAssembliesTolerant()
+        {
+            return FromTypeSourcesTolerant(AppDomain.CurrentDomain.GetAssemblies().Select(ProcessTypeSource.FromAssembly).ToList());
         }
 
         /// <summary>
@@ -172,6 +192,28 @@ namespace VRBuilder.Core.Serialization.Pef
         }
 
         /// <summary>
+        /// The problems a tolerant build left out for a type: the problems of the type itself, or of its open generic definition for a
+        /// closed type. Empty when the type has no problem.
+        /// </summary>
+        internal IReadOnlyList<ProcessTypeRegistryError> ProblemsOf(Type type)
+        {
+            if (type != null)
+            {
+                if (problemsByType.TryGetValue(type, out var problems))
+                {
+                    return problems.AsReadOnly();
+                }
+
+                if (type.IsGenericType && problemsByType.TryGetValue(type.GetGenericTypeDefinition(), out problems))
+                {
+                    return problems.AsReadOnly();
+                }
+            }
+
+            return new List<ProcessTypeRegistryError>().AsReadOnly();
+        }
+
+        /// <summary>
         /// The keyed types whose full name, without assembly, is the given name (plan B5). Several types of one name are possible in
         /// different assemblies; the caller decides what that means.
         /// </summary>
@@ -179,6 +221,28 @@ namespace VRBuilder.Core.Serialization.Pef
         internal IReadOnlyList<Type> KeyedTypesNamed(string fullName)
         {
             return keysByType.Keys.Where(type => type.FullName == fullName).ToList().AsReadOnly();
+        }
+
+        private static ProcessTypeRegistry FromSources(IEnumerable<ProcessTypeSource> sources, bool tolerant)
+        {
+            if (sources == null)
+            {
+                throw new ArgumentNullException(nameof(sources));
+            }
+
+            var types = new List<Type>();
+            var skipped = new List<ProcessTypeRegistrySkippedSource>();
+            foreach (var source in sources)
+            {
+                if (source == null)
+                {
+                    throw new ArgumentException("The list of sources holds a null entry.", nameof(sources));
+                }
+
+                types.AddRange(LoadSource(source, skipped));
+            }
+
+            return new ProcessTypeRegistry(types, skipped, tolerant);
         }
 
         private static IEnumerable<Type> LoadSource(ProcessTypeSource source, List<ProcessTypeRegistrySkippedSource> skipped)
@@ -222,7 +286,28 @@ namespace VRBuilder.Core.Serialization.Pef
                 : exception.Message;
         }
 
-        private static void Examine(Type type, List<ProcessTypeRegistryError> errors, List<Entry> entries)
+        /// <summary>
+        /// Records a problem and blames each carrier type (the type that carries the attribute, or the open generic definition). A tolerant
+        /// build leaves every blamed type out.
+        /// </summary>
+        private static void AddError(List<ProcessTypeRegistryError> errors, Dictionary<Type, List<ProcessTypeRegistryError>> blame,
+            ProcessTypeRegistryError error, IEnumerable<Type> carriers)
+        {
+            errors.Add(error);
+            foreach (var carrier in carriers.Distinct())
+            {
+                if (!blame.TryGetValue(carrier, out var list))
+                {
+                    list = new List<ProcessTypeRegistryError>();
+                    blame.Add(carrier, list);
+                }
+
+                list.Add(error);
+            }
+        }
+
+        private static void Examine(Type type, List<ProcessTypeRegistryError> errors, Dictionary<Type, List<ProcessTypeRegistryError>> blame,
+            List<Entry> entries)
         {
             ProcessTypeKeyAttribute[] attributes;
             try
@@ -232,9 +317,9 @@ namespace VRBuilder.Core.Serialization.Pef
             catch (Exception exception)
             {
                 var inner = Unwrap(exception);
-                errors.Add(new ProcessTypeRegistryError(
+                AddError(errors, blame, new ProcessTypeRegistryError(
                     ProcessTypeRegistryErrorKind.UnreadableAttribute, null, new[] { type },
-                    $"The type key attributes of {Describe(type)} cannot be read: {inner.Message}"));
+                    $"The type key attributes of {Describe(type)} cannot be read: {inner.Message}"), new[] { type });
                 return;
             }
 
@@ -245,9 +330,10 @@ namespace VRBuilder.Core.Serialization.Pef
 
             if (type.IsAbstract)
             {
-                errors.Add(new ProcessTypeRegistryError(
+                AddError(errors, blame, new ProcessTypeRegistryError(
                     ProcessTypeRegistryErrorKind.AbstractType, null, new[] { type },
-                    $"{Describe(type)} is abstract or an interface and cannot carry type keys ({QuotedKeys(attributes.Select(a => a.Key))})."));
+                    $"{Describe(type)} is abstract or an interface and cannot carry type keys ({QuotedKeys(attributes.Select(a => a.Key))})."),
+                    new[] { type });
             }
 
             // An open generic has type parameters left in it, including a nested type inside a generic type.
@@ -259,17 +345,19 @@ namespace VRBuilder.Core.Serialization.Pef
 
                 if (!attribute.IsWellFormed)
                 {
-                    errors.Add(new ProcessTypeRegistryError(
+                    AddError(errors, blame, new ProcessTypeRegistryError(
                         ProcessTypeRegistryErrorKind.MalformedKey, key, new[] { type },
-                        $"{Describe(type)} carries the malformed type key {QuotedKey(key)}. A type key has the form [Tag]Segment.Segment (spec section 11.1)."));
+                        $"{Describe(type)} carries the malformed type key {QuotedKey(key)}. A type key has the form [Tag]Segment.Segment (spec section 11.1)."),
+                        new[] { type });
                 }
                 else if (!open)
                 {
                     if (closed != null)
                     {
-                        errors.Add(new ProcessTypeRegistryError(
+                        AddError(errors, blame, new ProcessTypeRegistryError(
                             ProcessTypeRegistryErrorKind.ClosedTypeOnNonGeneric, key, new[] { type, closed },
-                            $"{Describe(type)} is not an open generic, so its key '{key}' must not name a closed type ({Describe(closed)})."));
+                            $"{Describe(type)} is not an open generic, so its key '{key}' must not name a closed type ({Describe(closed)})."),
+                            new[] { type });
                     }
                     else
                     {
@@ -278,15 +366,15 @@ namespace VRBuilder.Core.Serialization.Pef
                 }
                 else if (closed == null)
                 {
-                    errors.Add(new ProcessTypeRegistryError(
+                    AddError(errors, blame, new ProcessTypeRegistryError(
                         ProcessTypeRegistryErrorKind.OpenGenericWithoutClosedType, key, new[] { type },
-                        $"{Describe(type)} is an open generic, so its key '{key}' needs a closedType."));
+                        $"{Describe(type)} is an open generic, so its key '{key}' needs a closedType."), new[] { type });
                 }
                 else if (!IsClosingOf(closed, type))
                 {
-                    errors.Add(new ProcessTypeRegistryError(
+                    AddError(errors, blame, new ProcessTypeRegistryError(
                         ProcessTypeRegistryErrorKind.ClosedTypeNotClosing, key, new[] { type, closed },
-                        $"{Describe(closed)} is not a closing of {Describe(type)} (key '{key}')."));
+                        $"{Describe(closed)} is not a closing of {Describe(type)} (key '{key}')."), new[] { type });
                 }
                 else
                 {
@@ -295,19 +383,22 @@ namespace VRBuilder.Core.Serialization.Pef
             }
         }
 
-        private static void CheckDuplicateKeys(List<Entry> entries, List<ProcessTypeRegistryError> errors)
+        private static void CheckDuplicateKeys(List<Entry> entries, List<ProcessTypeRegistryError> errors,
+            Dictionary<Type, List<ProcessTypeRegistryError>> blame)
         {
             var groups = entries.GroupBy(entry => entry.Key, StringComparer.Ordinal).Where(group => group.Count() > 1);
             foreach (var group in groups)
             {
                 var types = group.SelectMany(entry => new[] { entry.Target, entry.Attributed }).Distinct().ToList();
-                errors.Add(new ProcessTypeRegistryError(
+                AddError(errors, blame, new ProcessTypeRegistryError(
                     ProcessTypeRegistryErrorKind.DuplicateKey, group.Key, types,
-                    $"Type key '{group.Key}' is declared {group.Count()} times, by {string.Join(", ", types.Select(Describe))}."));
+                    $"Type key '{group.Key}' is declared {group.Count()} times, by {string.Join(", ", types.Select(Describe))}."),
+                    group.Select(entry => entry.Attributed));
             }
         }
 
-        private static void CheckKeysPerType(List<Entry> entries, List<ProcessTypeRegistryError> errors)
+        private static void CheckKeysPerType(List<Entry> entries, List<ProcessTypeRegistryError> errors,
+            Dictionary<Type, List<ProcessTypeRegistryError>> blame)
         {
             var groups = entries.GroupBy(entry => entry.Target)
                 .Where(group => group.Select(entry => entry.Key).Distinct(StringComparer.Ordinal).Count() > 1);
@@ -315,9 +406,10 @@ namespace VRBuilder.Core.Serialization.Pef
             {
                 var keys = group.Select(entry => entry.Key).Distinct(StringComparer.Ordinal).ToList();
                 var types = group.SelectMany(entry => new[] { entry.Target, entry.Attributed }).Distinct().ToList();
-                errors.Add(new ProcessTypeRegistryError(
+                AddError(errors, blame, new ProcessTypeRegistryError(
                     ProcessTypeRegistryErrorKind.TwoKeysForOneType, null, types,
-                    $"{Describe(group.Key)} has {keys.Count} type keys ({QuotedKeys(keys)}); it needs exactly one."));
+                    $"{Describe(group.Key)} has {keys.Count} type keys ({QuotedKeys(keys)}); it needs exactly one."),
+                    group.Select(entry => entry.Attributed));
             }
         }
 

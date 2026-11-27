@@ -498,7 +498,7 @@ namespace VRBuilder.Core.Serialization.Pef
 
                 if (keyless.Count > 0)
                 {
-                    throw new MissingTypeKeyException(keyless);
+                    throw MissingKey(registry, keyless);
                 }
 
                 var document = new PefDocument { Process = BuildProcess(process) };
@@ -1139,10 +1139,21 @@ namespace VRBuilder.Core.Serialization.Pef
             {
                 if (!registry.TryGetKey(type, out var key))
                 {
-                    throw new MissingTypeKeyException(new[] { type });
+                    throw MissingKey(registry, new[] { type });
                 }
 
                 return key;
+            }
+
+            /// <summary>
+            /// The refusal for types without a usable key. The problems a tolerant registry left out for them are attached, so the message names
+            /// why each type has no key (plan W47).
+            /// </summary>
+            internal static MissingTypeKeyException MissingKey(ProcessTypeRegistry registry, IEnumerable<Type> types)
+            {
+                var refused = types.Distinct().ToList();
+                var problems = refused.SelectMany(type => registry.ProblemsOf(type)).Distinct().ToList();
+                return new MissingTypeKeyException(refused, problems);
             }
 
             private void Message(string code, Guid entity, string text)

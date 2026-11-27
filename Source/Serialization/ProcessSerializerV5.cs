@@ -32,7 +32,7 @@ namespace VRBuilder.Core.Serialization
         /// Builds the shared registry. A failure is not cached: the next call that needs the registry builds it again (plan W44c).
         /// Tests replace it to simulate a failing build.
         /// </summary>
-        internal static Func<ProcessTypeRegistry> BuildSharedRegistry = ProcessTypeRegistry.FromLoadedAssemblies;
+        internal static Func<ProcessTypeRegistry> BuildSharedRegistry = BuildDefaultRegistry;
 
         /// <summary>
         /// The form records of the processes read from pef text, by process (spec 13.3). A save of such a process writes it in the form it was read in,
@@ -79,6 +79,31 @@ namespace VRBuilder.Core.Serialization
 
                 return sharedRegistry;
             }
+        }
+
+        /// <summary>
+        /// The default registry of the loaded assemblies, shared by the serializer and the entity cloner (plan W47). See <see cref="BuildDefaultRegistry"/>.
+        /// </summary>
+        internal static ProcessTypeRegistry GetDefaultRegistry()
+        {
+            return GetSharedRegistry();
+        }
+
+        /// <summary>
+        /// Builds the default registry tolerantly (plan W47): a type with a key problem is left out, and the problems are reported in one warning
+        /// that names each of them. The report comes once per build, which is once per session because the result is cached. A save that holds
+        /// a left-out type is refused later, naming it.
+        /// </summary>
+        private static ProcessTypeRegistry BuildDefaultRegistry()
+        {
+            ProcessTypeRegistry built = ProcessTypeRegistry.FromLoadedAssembliesTolerant();
+            if (built.LeftOut.Count > 0)
+            {
+                Debug.LogWarning($"{built.LeftOut.Count} type key problem(s): the types named here are left out of the process type registry, "
+                    + "and a process that holds one of them cannot be saved. " + string.Join(" ", built.LeftOut.Select(error => error.Message)));
+            }
+
+            return built;
         }
 
         /// <summary>

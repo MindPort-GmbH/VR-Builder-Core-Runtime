@@ -23,8 +23,6 @@ namespace VRBuilder.Core.Cloning
     /// </summary>
     public sealed class SerializerBackedEntityCloner : IEntityCloner
     {
-        private static ProcessTypeRegistry defaultRegistry;
-
         private sealed class ReferenceComparer<T> : IEqualityComparer<T> where T : class
         {
             public static ReferenceComparer<T> Instance { get; } = new ReferenceComparer<T>();
@@ -227,12 +225,8 @@ namespace VRBuilder.Core.Cloning
                     return registryFactory();
                 }
 
-                if (defaultRegistry == null)
-                {
-                    defaultRegistry = ProcessTypeRegistry.FromLoadedAssemblies();
-                }
-
-                return defaultRegistry;
+                // The default registry is tolerant and shared with the V5 serializer, so it is built and reported once (plan W47).
+                return ProcessSerializerV5.GetDefaultRegistry();
             }
         }
 
