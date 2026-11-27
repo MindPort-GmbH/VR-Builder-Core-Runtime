@@ -51,7 +51,15 @@ namespace VRBuilder.Core.Serialization.Pef
         /// <exception cref="ArgumentException">The entity kind has no fragment form.</exception>
         public static string ToText(IEntity entity, ProcessTypeRegistry registry)
         {
-            return PefFragmentCodec.Write(entity, registry, null, out _);
+            return ToText(entity, registry, null);
+        }
+
+        /// <summary>
+        /// Writes the entity as fragment text with the editor's resource locator (W39), or with the runtime form when it is null.
+        /// </summary>
+        internal static string ToText(IEntity entity, ProcessTypeRegistry registry, IPefResourceLocator resources)
+        {
+            return PefFragmentCodec.Write(entity, registry, null, out _, resources);
         }
 
         /// <summary>
@@ -63,6 +71,14 @@ namespace VRBuilder.Core.Serialization.Pef
         /// <exception cref="ArgumentNullException">An argument is null.</exception>
         /// <exception cref="InvalidDataException">The text is neither a fragment of this version nor JSON that loads.</exception>
         public static PefFragmentResult FromText(string text, ProcessTypeRegistry registry)
+        {
+            return FromText(text, registry, null);
+        }
+
+        /// <summary>
+        /// Reads fragment text with the editor's resource locator (W39), or with the runtime form when it is null.
+        /// </summary>
+        internal static PefFragmentResult FromText(string text, ProcessTypeRegistry registry, IPefResourceLocator resources)
         {
             if (text == null)
             {
@@ -76,7 +92,7 @@ namespace VRBuilder.Core.Serialization.Pef
 
             if (PefFragmentCodec.IsFragmentText(text))
             {
-                IEntity entity = PefFragmentCodec.Read(text, registry, out IReadOnlyList<string> placeholders, out _);
+                IEntity entity = PefFragmentCodec.Read(text, registry, out IReadOnlyList<string> placeholders, out _, resources);
                 return new PefFragmentResult(entity, placeholders);
             }
 

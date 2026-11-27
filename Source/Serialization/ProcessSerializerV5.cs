@@ -56,6 +56,12 @@ namespace VRBuilder.Core.Serialization
             this.isGroup = isGroup ?? (guid => SceneObjectGroups.Instance.GroupExists(guid));
         }
 
+        /// <summary>
+        /// The editor's locator of resources and assets (W39), used by the instance's reads and writes and by the entity cloner. Null at runtime:
+        /// a resource is then read by its Path and an asset is loaded only from a Resources path.
+        /// </summary>
+        internal IPefResourceLocator ResourceLocator { get; set; }
+
         /// <inheritdoc/>
         public string Name { get; } = "YAML Importer v5";
 
@@ -151,7 +157,12 @@ namespace VRBuilder.Core.Serialization
                     + string.Join(Environment.NewLine, read.Diagnostics.Where(diagnostic => diagnostic.IsError).Select(diagnostic => diagnostic.ToString())));
             }
 
-            PefMappingImport import = PefProcessMapper.ToProcess(read.Document, read.FormRecord, Registry, null, isGroup);
+            PefMappingImport import = PefProcessMapper.ToProcess(read.Document, read.FormRecord, Registry, ResourceLocator, isGroup);
+            foreach (PefMessage message in import.Messages)
+            {
+                // A value that was left out or kept as read is named for the author (W52a).
+                Debug.LogWarning(message.ToString());
+            }
             if (import.Process == null)
             {
                 throw new InvalidDataException("The process does not load:" + Environment.NewLine
@@ -180,7 +191,7 @@ namespace VRBuilder.Core.Serialization
             Forms.TryGetValue(target, out PefFormRecord form);
             // Before any value is read for writing, the callbacks of the process and of its data run (plan W46).
             PefSerializationCallbacks.RunSerializing(target);
-            PefMappingExport export = PefProcessMapper.ToDocument(target, Registry, null, form);
+            PefMappingExport export = PefProcessMapper.ToDocument(target, Registry, ResourceLocator, form);
             foreach (PefMessage message in export.Messages)
             {
                 Debug.LogWarning(message.ToString());

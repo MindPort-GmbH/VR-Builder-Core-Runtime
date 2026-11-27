@@ -22,7 +22,8 @@ namespace VRBuilder.Core.Serialization
         /// <param name="rootFileName">The plain file name of the root, such as <c>Gym.mech.yaml</c>.</param>
         /// <param name="rootBytes">The bytes of the root.</param>
         /// <param name="loadPart">Returns the bytes of a part by its plain name, or null when it is missing or unreadable.</param>
-        internal PefEditorRead ReadForEditor(string rootFileName, byte[] rootBytes, Func<string, byte[]> loadPart)
+        /// <param name="resources">The editor's locator of resources and assets (W39).</param>
+        internal PefEditorRead ReadForEditor(string rootFileName, byte[] rootBytes, Func<string, byte[]> loadPart, IPefResourceLocator resources)
         {
             PefReadResult read = PefProcessReader.Read(rootFileName, rootBytes, loadPart, PefReadMode.Lenient);
             if (read.Document == null)
@@ -31,9 +32,10 @@ namespace VRBuilder.Core.Serialization
                 return new PefEditorRead(read, null, Array.Empty<PefMessage>());
             }
 
-            PefMappingImport import = PefProcessMapper.ToProcess(read.Document, read.FormRecord, Registry, null, isGroup);
+            PefMappingImport import = PefProcessMapper.ToProcess(read.Document, read.FormRecord, Registry, resources, isGroup);
             var messages = new List<PefMessage>(import.Failures);
             messages.AddRange(import.Placeholders);
+            messages.AddRange(import.Messages);
             if (import.Process == null)
             {
                 return new PefEditorRead(read, null, messages);
@@ -56,9 +58,10 @@ namespace VRBuilder.Core.Serialization
         /// </summary>
         /// <param name="process">The process to write.</param>
         /// <param name="rootFileName">The plain file name of the root, such as <c>Gym.mech.yaml</c>.</param>
+        /// <param name="resources">The editor's locator of resources and assets (W39).</param>
         /// <exception cref="MissingTypeKeyException">A type of the process has no key (plan "Refused save").</exception>
         /// <exception cref="PefWriteException">The model cannot be written (spec 15, NotFinite, PartUnwritable and so on).</exception>
-        internal PefEditorWrite WriteForEditor(IProcess process, string rootFileName)
+        internal PefEditorWrite WriteForEditor(IProcess process, string rootFileName, IPefResourceLocator resources)
         {
             if (process == null)
             {
@@ -72,7 +75,7 @@ namespace VRBuilder.Core.Serialization
 
             Forms.TryGetValue(process, out PefFormRecord form);
             PefSerializationCallbacks.RunSerializing(process);
-            PefMappingExport export = PefProcessMapper.ToDocument(process, Registry, null, form);
+            PefMappingExport export = PefProcessMapper.ToDocument(process, Registry, resources, form);
             PefWriteResult written = PefProcessWriter.Write(export.Document, export.Form, rootFileName);
             if (export.Form != null)
             {

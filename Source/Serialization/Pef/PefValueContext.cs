@@ -87,8 +87,7 @@ namespace VRBuilder.Core.Serialization.Pef
             // list, mapping and member converters omit the null node as they omit any entry that is left out.
             if (value is UnityEngine.Object asset)
             {
-                ReportLossy("The asset '" + asset.name + "' (" + asset.GetType().Name + ") cannot be written in the pef form; it is left out.", path);
-                return null;
+                return PefResourceValues.ToAssetNode(asset, declaredType.Name, path, this);
             }
 
             return FindConverter(declaredType, path).ToNode(value, declaredType, path, this);
@@ -111,6 +110,12 @@ namespace VRBuilder.Core.Serialization.Pef
                 throw new ArgumentNullException(nameof(declaredType));
             }
 
+            // A Unity asset member is read from its { Mime, Path } (W39), whatever converter a type of its kind would have.
+            if (typeof(UnityEngine.Object).IsAssignableFrom(declaredType))
+            {
+                return PefResourceValues.FromAssetNode(node, declaredType, path, this);
+            }
+
             return FindConverter(declaredType, path).FromNode(node, declaredType, path, this);
         }
 
@@ -121,7 +126,18 @@ namespace VRBuilder.Core.Serialization.Pef
         /// <param name="path">The path of the value.</param>
         public void ReportLossy(string text, string path)
         {
-            messages.Add(new PefMessage(PefValueConverters.LossyCode, text, null, path));
+            ReportMessage(PefValueConverters.LossyCode, text, path);
+        }
+
+        /// <summary>
+        /// Reports a message of the value conversion with a code, such as a resource that is written under a placeholder path (W39).
+        /// </summary>
+        /// <param name="code">The message code.</param>
+        /// <param name="text">The message text.</param>
+        /// <param name="path">The path of the value.</param>
+        public void ReportMessage(string code, string text, string path)
+        {
+            messages.Add(new PefMessage(code, text, null, path));
         }
 
         private IPefValueConverter FindConverter(Type declaredType, string path)

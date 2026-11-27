@@ -75,6 +75,7 @@ namespace VRBuilder.Core.Cloning
         private readonly ProcessTypeRegistry registry;
         private readonly Func<ProcessTypeRegistry> registryFactory;
         private readonly Func<string, string> fragmentFilter;
+        private readonly Func<IPefResourceLocator> resourceFactory;
 
         /// <summary>
         /// Creates the cloner with the type keys of the loaded assemblies. The keys are read when the first clone runs, and a failure there is not kept.
@@ -97,13 +98,16 @@ namespace VRBuilder.Core.Cloning
 
         /// <param name="registryFactory">Builds the type keys when no registry is given. Null means the keys of the loaded assemblies.</param>
         /// <param name="fragmentFilter">Changes the fragment text before it is read. Null means no change. Tests use it to make a copy fail.</param>
+        /// <param name="resourceFactory">Creates the editor's resource locator for each copy (W52c), so the copy of an asset keeps it. Null means the
+        /// locator of the serializer, if it has one (none at runtime).</param>
         internal SerializerBackedEntityCloner(IProcessSerializer serializer, ProcessTypeRegistry registry,
-            Func<ProcessTypeRegistry> registryFactory, Func<string, string> fragmentFilter)
+            Func<ProcessTypeRegistry> registryFactory, Func<string, string> fragmentFilter, Func<IPefResourceLocator> resourceFactory = null)
         {
             this.serializer = serializer ?? throw new ArgumentNullException(nameof(serializer));
             this.registry = registry;
             this.registryFactory = registryFactory;
             this.fragmentFilter = fragmentFilter;
+            this.resourceFactory = resourceFactory;
         }
 
         /// <summary>
@@ -116,13 +120,14 @@ namespace VRBuilder.Core.Cloning
             try
             {
                 // The export must leave nothing out (any mapper message refuses it), and the copy may hold only the placeholders the source holds.
-                string fragment = PefFragmentCodec.Write(source, Registry, null, out _);
+                IPefResourceLocator resources = resourceFactory != null ? resourceFactory() : (serializer as ProcessSerializerV5)?.ResourceLocator;
+                string fragment = PefFragmentCodec.Write(source, Registry, null, out _, resources);
                 if (fragmentFilter != null)
                 {
                     fragment = fragmentFilter(fragment);
                 }
 
-                IEntity copy = PefFragmentCodec.Read(fragment, Registry, out IReadOnlyList<string> placeholders, out _);
+                IEntity copy = PefFragmentCodec.Read(fragment, Registry, out IReadOnlyList<string> placeholders, out _, resources);
                 int sourcePlaceholders = sourceEntities.Count(entity => entity is FallbackBehavior || entity is FallbackCondition);
                 if (placeholders.Count != sourcePlaceholders)
                 {

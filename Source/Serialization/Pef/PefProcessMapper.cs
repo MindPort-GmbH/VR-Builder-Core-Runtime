@@ -54,13 +54,21 @@ namespace VRBuilder.Core.Serialization.Pef
         /// <summary>
         /// Creates the result.
         /// </summary>
-        public PefMappingImport(IProcess process, PefFormRecord form, IReadOnlyList<PefMessage> failures, IReadOnlyList<PefMessage> placeholders)
+        public PefMappingImport(IProcess process, PefFormRecord form, IReadOnlyList<PefMessage> failures, IReadOnlyList<PefMessage> placeholders,
+            IReadOnlyList<PefMessage> messages = null)
         {
             Process = process;
             Form = form;
             Failures = failures;
             Placeholders = placeholders ?? new List<PefMessage>().AsReadOnly();
+            Messages = messages ?? new List<PefMessage>().AsReadOnly();
         }
+
+        /// <summary>
+        /// Messages of the import that do not stop it, such as a value that was left out or a resource that was kept (W39, W52). The caller
+        /// shows them to the author.
+        /// </summary>
+        public IReadOnlyList<PefMessage> Messages { get; }
 
         /// <summary>
         /// The process, or null when <see cref="Failures"/> is not empty.
@@ -1098,12 +1106,7 @@ namespace VRBuilder.Core.Serialization.Pef
                 foreach (var member in set.Members)
                 {
                     var value = member.Get(data);
-                    if (value == null)
-                    {
-                        continue;
-                    }
-
-                    var node = ConvertMember(member, value, guid);
+                    var node = ConvertMember(member, data, value, guid);
                     if (node != null)
                     {
                         values[member.Name] = node;
@@ -1132,11 +1135,11 @@ namespace VRBuilder.Core.Serialization.Pef
                 return new Dictionary<string, PefNode>(StringComparer.Ordinal);
             }
 
-            private PefNode ConvertMember(PefParameterMember member, object value, Guid guid)
+            private PefNode ConvertMember(PefParameterMember member, object owner, object value, Guid guid)
             {
                 try
                 {
-                    return PefMemberValues.ToNode(member, value, guid.ToString("D") + "/" + member.Name, context);
+                    return PefMemberValues.ToNode(member, owner, value, guid.ToString("D") + "/" + member.Name, context);
                 }
                 catch (PefValueException exception) when (exception.Kind == PefValueErrorKind.NotFinite)
                 {
@@ -1306,7 +1309,7 @@ namespace VRBuilder.Core.Serialization.Pef
                 }
 
                 var process = failures.Count == 0 && rejected.Count == 0 && created.TryGetValue(document.Process, out var made) ? made as IProcess : null;
-                return new PefMappingImport(process, record, failures.AsReadOnly(), placeholders.AsReadOnly());
+                return new PefMappingImport(process, record, failures.AsReadOnly(), placeholders.AsReadOnly(), context.Messages);
             }
 
             private void ReportUnplaced(PefDocument document)
@@ -1757,6 +1760,7 @@ namespace VRBuilder.Core.Serialization.Pef
                     try
                     {
                         value = PefMemberValues.FromNode(member, raw.ValueAt(i), entity.Guid.ToString("D") + "/" + key, context);
+                        PefMemberValues.KeepRead(data, member, raw.ValueAt(i), value);
                     }
                     catch (PefValueException exception)
                     {

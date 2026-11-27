@@ -46,7 +46,10 @@ namespace VRBuilder.Core.Serialization.Pef
         /// <param name="registry">The type keys. A type without a key refuses the write (named by the mapper).</param>
         /// <param name="form">The record of the document the subject belongs to, or null. It is not changed.</param>
         /// <param name="exportedForm">The record after the write, with the parameter order that was written.</param>
-        public static string Write(IEntity subject, ProcessTypeRegistry registry, PefFormRecord form, out PefFormRecord exportedForm)
+        /// <param name="resources">The editor's locator of resources and assets, or null (runtime): a resource is then written under its own
+        /// fragment path, as before.</param>
+        public static string Write(IEntity subject, ProcessTypeRegistry registry, PefFormRecord form, out PefFormRecord exportedForm,
+            IPefResourceLocator resources = null)
         {
             if (subject == null)
             {
@@ -62,12 +65,14 @@ namespace VRBuilder.Core.Serialization.Pef
             // The callbacks of the subject run before any of its values is read (plan W46).
             PefSerializationCallbacks.RunSerializing(subject);
             IProcess wrapper = WrapForExport(subject);
-            PefMappingExport export = PefProcessMapper.ToDocument(wrapper, registry, PefFragmentResources.Instance, form, externalReferences: true);
+            PefMappingExport export = PefProcessMapper.ToDocument(wrapper, registry, resources ?? PefFragmentResources.Instance, form, externalReferences: true);
             exportedForm = export.Form;
-            if (export.Messages.Count > 0)
+            // A resource that has no project file is written under its key and reported, which is not lossy (W52b), so it does not refuse.
+            PefMessage lossy = export.Messages.FirstOrDefault(message => message.Code != PefResourceValues.ResourceCode);
+            if (lossy != null)
             {
                 // The mapper left something out (plan W29, W45a): a fragment copy must never be lossy.
-                throw new PefFragmentNotExpressibleException("The export would leave out: " + export.Messages[0].ToString());
+                throw new PefFragmentNotExpressibleException("The export would leave out: " + lossy.ToString());
             }
 
             PefEntity root = export.Document.Process.EnumerateSubtree().First(entity => entity.Guid == subject.Id);
@@ -89,7 +94,8 @@ namespace VRBuilder.Core.Serialization.Pef
         /// Reads fragment text. Any error of the import refuses the read. Placeholders (unknown types) are allowed and listed.
         /// </summary>
         /// <exception cref="InvalidDataException">The text is not a fragment of this version, or it does not load.</exception>
-        public static IEntity Read(string text, ProcessTypeRegistry registry, out IReadOnlyList<string> placeholders, out PefFormRecord form)
+        public static IEntity Read(string text, ProcessTypeRegistry registry, out IReadOnlyList<string> placeholders, out PefFormRecord form,
+            IPefResourceLocator resources = null)
         {
             if (text == null)
             {
@@ -122,7 +128,7 @@ namespace VRBuilder.Core.Serialization.Pef
             }
 
             PefDocument pef = new PefDocument { Process = WrapForImport(subject, kind) };
-            PefMappingImport import = PefProcessMapper.ToProcess(pef, null, registry, PefFragmentResources.Instance, null, externalReferences: true);
+            PefMappingImport import = PefProcessMapper.ToProcess(pef, null, registry, resources ?? PefFragmentResources.Instance, null, externalReferences: true);
             if (import.Process == null || import.Failures.Count > 0)
             {
                 throw new InvalidDataException("The fragment does not load:" + Environment.NewLine

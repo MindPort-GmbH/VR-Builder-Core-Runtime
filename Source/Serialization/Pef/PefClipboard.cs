@@ -26,6 +26,14 @@ namespace VRBuilder.Core.Serialization.Pef
         /// </summary>
         public static string Write(IEntity entity)
         {
+            return WriteWith(entity, null);
+        }
+
+        /// <summary>
+        /// Writes the entity as clipboard text with the default type registry and the given resource locator (W39; null is the runtime form).
+        /// </summary>
+        internal static string WriteWith(IEntity entity, IPefResourceLocator resources)
+        {
             ProcessTypeRegistry registry;
             try
             {
@@ -38,7 +46,7 @@ namespace VRBuilder.Core.Serialization.Pef
                 return Encoding.UTF8.GetString(WriteJson(entity));
             }
 
-            return Write(entity, registry);
+            return Write(entity, registry, resources);
         }
 
         /// <summary>
@@ -48,6 +56,15 @@ namespace VRBuilder.Core.Serialization.Pef
         /// <param name="entity">The entity to write. It is not changed.</param>
         /// <param name="registry">The type keys.</param>
         public static string Write(IEntity entity, ProcessTypeRegistry registry)
+        {
+            return Write(entity, registry, null);
+        }
+
+        /// <summary>
+        /// Writes the entity as clipboard text with the given type keys and resource locator (null is the runtime form). See
+        /// <see cref="Write(IEntity, ProcessTypeRegistry)"/>.
+        /// </summary>
+        internal static string Write(IEntity entity, ProcessTypeRegistry registry, IPefResourceLocator resources)
         {
             if (entity == null)
             {
@@ -61,7 +78,7 @@ namespace VRBuilder.Core.Serialization.Pef
 
             try
             {
-                return PefFragment.ToText(entity, registry);
+                return PefFragment.ToText(entity, registry, resources);
             }
             catch (Exception exception) when (IsFragmentRefusal(exception))
             {
@@ -75,7 +92,15 @@ namespace VRBuilder.Core.Serialization.Pef
         /// </summary>
         public static PefFragmentResult Read(string text)
         {
-            return Read(text, ProcessSerializerV5.GetDefaultRegistry());
+            return ReadWith(text, null);
+        }
+
+        /// <summary>
+        /// Reads clipboard text with the default type registry and the given resource locator (W39; null is the runtime form).
+        /// </summary>
+        internal static PefFragmentResult ReadWith(string text, IPefResourceLocator resources)
+        {
+            return Read(text, ProcessSerializerV5.GetDefaultRegistry(), resources);
         }
 
         /// <summary>
@@ -86,6 +111,14 @@ namespace VRBuilder.Core.Serialization.Pef
         /// <param name="registry">The type keys (fragment text only).</param>
         /// <exception cref="InvalidDataException">The text is neither a fragment of this version nor JSON that loads.</exception>
         public static PefFragmentResult Read(string text, ProcessTypeRegistry registry)
+        {
+            return Read(text, registry, null);
+        }
+
+        /// <summary>
+        /// Reads clipboard text with the given type keys and resource locator (null is the runtime form). See <see cref="Read(string, ProcessTypeRegistry)"/>.
+        /// </summary>
+        internal static PefFragmentResult Read(string text, ProcessTypeRegistry registry, IPefResourceLocator resources)
         {
             if (text == null)
             {
@@ -99,7 +132,7 @@ namespace VRBuilder.Core.Serialization.Pef
 
             try
             {
-                return PefFragment.FromText(text, registry);
+                return PefFragment.FromText(text, registry, resources);
             }
             catch (InvalidDataException)
             {

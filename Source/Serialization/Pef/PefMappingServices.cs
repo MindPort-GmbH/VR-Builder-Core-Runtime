@@ -27,21 +27,33 @@ namespace VRBuilder.Core.Serialization.Pef
         }
 
         /// <summary>
-        /// Writes a non-null member value. A Unity asset (a <c>UnityEngine.Object</c>, such as a clip) has no pef form that holds it (plan R18,
-        /// W38e): it is reported as lossy and left out, never written as an empty mapping and never failing the save.
+        /// Writes a non-null member value. A Unity asset (a <c>UnityEngine.Object</c>, such as a clip) is written as <c>{ Mime, Path }</c> when the
+        /// context has the editor's asset locator (W39); otherwise it is reported as lossy and left out, never written as an empty mapping and
+        /// never failing the save.
         /// </summary>
-        public static PefNode ToNode(PefParameterMember member, object value, string path, PefValueContext context)
+        public static PefNode ToNode(PefParameterMember member, object owner, object value, string path, PefValueContext context)
         {
+            if (value == null)
+            {
+                // An asset whose file was missing on read is written back as read until the author sets an asset (W52a).
+                return IsAssetMember(member) && TryKept(owner, member, out KeptValue missing) && missing.Key == null ? missing.Node : null;
+            }
+
             if (value is UnityEngine.Object asset)
             {
-                context.ReportLossy(
-                    member.Member + " holds the asset '" + asset.name + "' (" + asset.GetType().Name + "), which the pef form cannot hold; the member is left out.",
-                    path);
-                return null;
+                Forget(owner, member);
+                return PefResourceValues.ToAssetNode(asset, member.Member, path, context);
             }
 
             if (member.IsResourcePath)
             {
+                // A key that is unchanged since the read keeps the path as read, also when its file is missing or moved (W52b).
+                if (TryKept(owner, member, out KeptValue kept) && kept.Key == (string)value)
+                {
+                    return kept.Node;
+                }
+
+                Forget(owner, member);
                 return PefResourceValues.ToNode((string)value, path, context);
             }
 
@@ -60,6 +72,76 @@ namespace VRBuilder.Core.Serialization.Pef
 
             return context.FromNode(node, member.ValueType, path);
         }
+
+        /// <summary>
+        /// Keeps what was read for a member of the owner, once the owner holds the value (W52). A resource key is kept with its node; an asset
+        /// whose file was not found is kept with its node and no value. Any other read keeps nothing.
+        /// </summary>
+        public static void KeepRead(object owner, PefParameterMember member, PefNode node, object value)
+        {
+            if (owner == null || node == null)
+            {
+                return;
+            }
+
+            if (member.IsResourcePath)
+            {
+                Remember(owner, member, new KeptValue((string)value, node));
+            }
+            else if (IsAssetMember(member) && value == null)
+            {
+                Remember(owner, member, new KeptValue(null, node));
+            }
+            else
+            {
+                Forget(owner, member);
+            }
+        }
+
+        private static bool IsAssetMember(PefParameterMember member)
+        {
+            return typeof(UnityEngine.Object).IsAssignableFrom(member.ValueType);
+        }
+
+        private static bool TryKept(object owner, PefParameterMember member, out KeptValue kept)
+        {
+            kept = null;
+            return owner != null && Kept.TryGetValue(owner, out var byMember) && byMember.TryGetValue(member.Member, out kept);
+        }
+
+        private static void Remember(object owner, PefParameterMember member, KeptValue kept)
+        {
+            var byMember = Kept.GetValue(owner, _ => new Dictionary<string, KeptValue>(StringComparer.Ordinal));
+            byMember[member.Member] = kept;
+        }
+
+        private static void Forget(object owner, PefParameterMember member)
+        {
+            if (owner != null && Kept.TryGetValue(owner, out var byMember))
+            {
+                byMember.Remove(member.Member);
+            }
+        }
+
+        /// <summary>
+        /// A resource key or an asset as read: the key (null for a missing asset) and the node the file had.
+        /// </summary>
+        private sealed class KeptValue
+        {
+            public KeptValue(string key, PefNode node)
+            {
+                Key = key;
+                Node = node;
+            }
+
+            public string Key { get; }
+
+            public PefNode Node { get; }
+        }
+
+        // Kept values by owner: they live as long as the owner, so a load followed by a save of the same objects writes them back (W52).
+        private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<object, Dictionary<string, KeptValue>> Kept =
+            new System.Runtime.CompilerServices.ConditionalWeakTable<object, Dictionary<string, KeptValue>>();
     }
 
     /// <summary>
@@ -79,12 +161,7 @@ namespace VRBuilder.Core.Serialization.Pef
             foreach (var member in set.Members)
             {
                 var memberValue = member.Get(value);
-                if (memberValue == null)
-                {
-                    continue;
-                }
-
-                var child = PefMemberValues.ToNode(member, memberValue, path + "/" + member.Name, context);
+                var child = PefMemberValues.ToNode(member, value, memberValue, path + "/" + member.Name, context);
                 if (child != null)
                 {
                     node.Add(member.Name, child);
@@ -102,6 +179,7 @@ namespace VRBuilder.Core.Serialization.Pef
             set.ThrowIfMalformed();
 
             var values = new Dictionary<PefParameterMember, object>();
+            var nodes = new Dictionary<PefParameterMember, PefNode>();
             for (var i = 0; i < members.Count; i++)
             {
                 var key = members.Keys[i];
@@ -110,6 +188,7 @@ namespace VRBuilder.Core.Serialization.Pef
                     throw new PefValueException(PefValueErrorKind.UnknownName, path + "/" + key, type.Name + " has no parameter '" + key + "'.");
                 }
 
+                nodes[member] = members.ValueAt(i);
                 values[member] = PefMemberValues.FromNode(member, members.ValueAt(i), path + "/" + key, context);
             }
 
@@ -121,15 +200,16 @@ namespace VRBuilder.Core.Serialization.Pef
                 foreach (var pair in values)
                 {
                     pair.Key.Set(created, pair.Value);
+                    PefMemberValues.KeepRead(created, pair.Key, nodes.TryGetValue(pair.Key, out var read) ? read : null, pair.Value);
                 }
 
                 return created;
             }
 
-            return CreateFromConstructor(type, values, path);
+            return CreateFromConstructor(type, values, nodes, path);
         }
 
-        private static object CreateFromConstructor(Type type, Dictionary<PefParameterMember, object> values, string path)
+        private static object CreateFromConstructor(Type type, Dictionary<PefParameterMember, object> values, Dictionary<PefParameterMember, PefNode> nodes, string path)
         {
             ConstructorInfo best = null;
             object[] bestArguments = null;
@@ -186,6 +266,11 @@ namespace VRBuilder.Core.Serialization.Pef
                 }
 
                 pair.Key.Set(created, pair.Value);
+            }
+
+            foreach (var pair in values)
+            {
+                PefMemberValues.KeepRead(created, pair.Key, nodes.TryGetValue(pair.Key, out var read) ? read : null, pair.Value);
             }
 
             return created;
