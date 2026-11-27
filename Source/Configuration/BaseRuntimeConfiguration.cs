@@ -47,8 +47,17 @@ namespace VRBuilder.Core.Configuration
             }
         }
 
-        /// <inheritdoc />
-        public IProcessSerializer Serializer { get; } = new NewtonsoftJsonProcessSerializerV4();
+        /// <summary>
+        /// The process serializer of this configuration. The default is the V5 YAML serializer (plan Integration, WP8). A configuration that keeps
+        /// V4 passes it to the protected constructor that takes a serializer.
+        /// </summary>
+        public IProcessSerializer Serializer { get; }
+
+        /// <summary>
+        /// The serializer of the JSON fallback (plan W49): the configured one when it is a JSON serializer, else the V4 serializer that wrote the
+        /// JSON files. Manifests, process files and additional files are read and named with it, whatever <see cref="Serializer"/> is.
+        /// </summary>
+        private readonly IProcessSerializer jsonSerializer;
 
         /// <summary>
         /// Service used to create independent copies of entity graphs.
@@ -172,9 +181,21 @@ namespace VRBuilder.Core.Configuration
         {
         }
 
-        protected BaseRuntimeConfiguration(StepLockHandlingStrategy lockHandling)
+        protected BaseRuntimeConfiguration(StepLockHandlingStrategy lockHandling) : this(lockHandling, new ProcessSerializerV5(null, null))
+        {
+        }
+
+        /// <summary>
+        /// Creates the configuration with the given process serializer. A configuration that keeps the V4 JSON serializer passes
+        /// <see cref="NewtonsoftJsonProcessSerializerV4"/> here.
+        /// </summary>
+        /// <param name="lockHandling">The step lock handling strategy.</param>
+        /// <param name="serializer">The process serializer of this configuration.</param>
+        protected BaseRuntimeConfiguration(StepLockHandlingStrategy lockHandling, IProcessSerializer serializer)
         {
             StepLockHandling = lockHandling;
+            Serializer = serializer ?? throw new ArgumentNullException(nameof(serializer));
+            jsonSerializer = serializer.FileFormat == "json" ? serializer : new NewtonsoftJsonProcessSerializerV4();
             EntityCloner = new SerializerBackedEntityCloner(Serializer);
         }
 
@@ -220,7 +241,7 @@ namespace VRBuilder.Core.Configuration
             int index = path.LastIndexOf("/");
             string processFolder = path.Substring(0, index);
             string processName = ProcessFileResolver.GetJsonProcessName(path);
-            string manifestPath = $"{processFolder}/{ManifestFileName}.{Serializer.FileFormat}";
+            string manifestPath = $"{processFolder}/{ManifestFileName}.{jsonSerializer.FileFormat}";
 
             IProcessAssetManifest manifest;
 
@@ -231,11 +252,11 @@ namespace VRBuilder.Core.Configuration
 #endif
             IProcessAssetStrategy assetStrategy = ReflectionUtils.CreateInstanceOfType(ReflectionUtils.GetConcreteImplementationsOf<IProcessAssetStrategy>().FirstOrDefault(type => type.FullName == manifest.AssetStrategyTypeName)) as IProcessAssetStrategy;
 
-            string processAssetPath = $"{processFolder}/{manifest.ProcessFileName}.{Serializer.FileFormat}";
+            string processAssetPath = $"{processFolder}/{manifest.ProcessFileName}.{jsonSerializer.FileFormat}";
             byte[] processData = await FileManager.Read(processAssetPath);
             List<byte[]> additionalData = await GetAdditionalProcessData(processFolder, manifest);
 
-            return assetStrategy.GetProcessFromSerializedData(processData, additionalData, Serializer);
+            return assetStrategy.GetProcessFromSerializedData(processData, additionalData, jsonSerializer);
         }
 
         private async Task<List<byte[]>> GetAdditionalProcessData(string processFolder, IProcessAssetManifest manifest)
@@ -243,7 +264,7 @@ namespace VRBuilder.Core.Configuration
             List<byte[]> additionalData = new List<byte[]>();
             foreach (string fileName in manifest.AdditionalFileNames)
             {
-                string filePath = $"{processFolder}/{fileName}.{Serializer.FileFormat}";
+                string filePath = $"{processFolder}/{fileName}.{jsonSerializer.FileFormat}";
 
                 if (await FileManager.Exists(filePath))
                 {
@@ -265,7 +286,7 @@ namespace VRBuilder.Core.Configuration
             if (await FileManager.Exists(manifestPath))
             {
                 byte[] manifestData = await FileManager.Read(manifestPath);
-                manifest = Serializer.ManifestFromByteArray(manifestData);
+                manifest = jsonSerializer.ManifestFromByteArray(manifestData);
             }
             else
             {
