@@ -120,6 +120,9 @@ namespace VRBuilder.Core.Serialization
                 Debug.LogWarning(placeholder.ToString());
             }
 
+            // The process is complete: its entities and their data get the deserialization callbacks, as V4 gets them from JSON (plan W46).
+            PefSerializationCallbacks.RunDeserialized(import.Process);
+
             if (import.Form != null)
             {
                 Remember(import.Process, import.Form);
@@ -132,6 +135,8 @@ namespace VRBuilder.Core.Serialization
         public byte[] ProcessToByteArray(IProcess target)
         {
             Forms.TryGetValue(target, out PefFormRecord form);
+            // Before any value is read for writing, the callbacks of the process and of its data run (plan W46).
+            PefSerializationCallbacks.RunSerializing(target);
             PefMappingExport export = PefProcessMapper.ToDocument(target, Registry, null, form);
             foreach (PefMessage message in export.Messages)
             {

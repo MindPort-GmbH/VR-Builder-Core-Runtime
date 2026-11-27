@@ -9,7 +9,6 @@ using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Runtime.CompilerServices;
-using System.Runtime.Serialization;
 using VRBuilder.Core.Behaviors;
 using VRBuilder.Core.Conditions;
 using VRBuilder.Core.EntityOwners;
@@ -131,9 +130,6 @@ namespace VRBuilder.Core.Cloning
                 {
                     throw new PefFragmentNotExpressibleException("The copy would hold " + placeholders.Count + " placeholder(s), the source holds " + sourcePlaceholders + ".");
                 }
-
-                // The copy gets the deserialization callbacks the serializer would run (plan W29), so that its state matches a serialized copy.
-                RunDeserializedCallbacks(GetOwnedEntities(copy));
 
                 // A reference that the fragment read back differently (type or identifier, plan W29) refuses the fragment: the serializer makes the copy.
                 // Identity of outside targets is not compared here: the remap after the copy sets them from the source objects.
@@ -293,28 +289,7 @@ namespace VRBuilder.Core.Cloning
 
         private static IReadOnlyList<IEntity> GetOwnedEntities(IEntity root)
         {
-            List<IEntity> entities = new List<IEntity>();
-            HashSet<IEntity> visited = new HashSet<IEntity>(ReferenceComparer<IEntity>.Instance);
-            CollectOwnedEntities(root, entities, visited);
-            return entities;
-        }
-
-        private static void CollectOwnedEntities(IEntity entity, ICollection<IEntity> entities, ISet<IEntity> visited)
-        {
-            if (entity == null || visited.Add(entity) == false)
-            {
-                return;
-            }
-
-            entities.Add(entity);
-
-            if (entity is IDataOwner dataOwner && dataOwner.Data is IEntityCollectionData collectionData)
-            {
-                foreach (IEntity child in collectionData.GetChildren() ?? Enumerable.Empty<IEntity>())
-                {
-                    CollectOwnedEntities(child, entities, visited);
-                }
-            }
+            return PefSerializationCallbacks.GetOwnedEntities(root);
         }
 
         private static IReadOnlyDictionary<Guid, IEntity> IndexEntitiesById(IEnumerable<IEntity> entities, string graphName)
@@ -507,90 +482,6 @@ namespace VRBuilder.Core.Cloning
             foreach (FieldInfo field in GetInstanceFields(type))
             {
                 CollectEntityReferences(field.GetValue(value), references, visited);
-            }
-        }
-
-        /// <summary>
-        /// Runs the [OnDeserialized] methods of the owned entities and of the objects in their data, as the serializer does for a copy (plan W29).
-        /// Entities and entity references outside the owned tree are not entered.
-        /// </summary>
-        private static void RunDeserializedCallbacks(IReadOnlyList<IEntity> ownedEntities)
-        {
-            HashSet<object> visited = new HashSet<object>(ReferenceComparer<object>.Instance);
-            foreach (IEntity entity in ownedEntities)
-            {
-                InvokeDeserializedCallbacks(entity);
-                if (entity is IDataOwner dataOwner)
-                {
-                    WalkDeserialized(dataOwner.Data, visited);
-                }
-            }
-        }
-
-        private static void WalkDeserialized(object value, ISet<object> visited)
-        {
-            if (value == null || value is IEntity || value is EntityReference || value is string || value is Delegate || value is Type)
-            {
-                return;
-            }
-
-            Type type = value.GetType();
-            if (type.IsPrimitive || type.IsEnum || value is decimal || value is Guid || value is DateTime || value is TimeSpan)
-            {
-                return;
-            }
-
-            if (type.IsValueType == false && visited.Add(value) == false)
-            {
-                return;
-            }
-
-            if (value is IDictionary dictionary)
-            {
-                foreach (DictionaryEntry entry in dictionary)
-                {
-                    WalkDeserialized(entry.Key, visited);
-                    WalkDeserialized(entry.Value, visited);
-                }
-            }
-            else if (value is IEnumerable enumerable)
-            {
-                foreach (object item in enumerable)
-                {
-                    WalkDeserialized(item, visited);
-                }
-            }
-            else
-            {
-                string namespaceName = type.Namespace ?? string.Empty;
-                if (namespaceName.StartsWith("System", StringComparison.Ordinal) ||
-                    namespaceName.StartsWith("UnityEngine", StringComparison.Ordinal) ||
-                    namespaceName.StartsWith("UnityEditor", StringComparison.Ordinal))
-                {
-                    return;
-                }
-
-                foreach (FieldInfo field in GetInstanceFields(type))
-                {
-                    WalkDeserialized(field.GetValue(value), visited);
-                }
-            }
-
-            InvokeDeserializedCallbacks(value);
-        }
-
-        private static void InvokeDeserializedCallbacks(object value)
-        {
-            for (Type current = value.GetType(); current != null && current != typeof(object); current = current.BaseType)
-            {
-                foreach (MethodInfo method in current.GetMethods(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly)
-                    .Where(candidate => candidate.GetCustomAttribute<OnDeserializedAttribute>() != null))
-                {
-                    object[] arguments = method.GetParameters().Length == 1
-                        ? new object[] { new StreamingContext(StreamingContextStates.Other) }
-                        : Array.Empty<object>();
-                    method.Invoke(value, arguments);
-                }
             }
         }
 

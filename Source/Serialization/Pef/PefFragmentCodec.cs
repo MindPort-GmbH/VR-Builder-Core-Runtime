@@ -59,6 +59,8 @@ namespace VRBuilder.Core.Serialization.Pef
             }
 
             string kind = KindOf(subject);
+            // The callbacks of the subject run before any of its values is read (plan W46).
+            PefSerializationCallbacks.RunSerializing(subject);
             IProcess wrapper = WrapForExport(subject);
             PefMappingExport export = PefProcessMapper.ToDocument(wrapper, registry, PefFragmentResources.Instance, form, externalReferences: true);
             exportedForm = export.Form;
@@ -136,6 +138,9 @@ namespace VRBuilder.Core.Serialization.Pef
             {
                 throw Refuse("the root " + GuidText(rootId) + " was not loaded.");
             }
+
+            // The callbacks run once the collections, positions and metadata are restored, as JSON runs them after a load (plan W46).
+            PefSerializationCallbacks.RunDeserialized(entity);
 
             placeholders = import.Placeholders.Select(message => message.ToString()).ToList().AsReadOnly();
             form = import.Form;
