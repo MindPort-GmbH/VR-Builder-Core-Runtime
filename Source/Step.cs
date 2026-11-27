@@ -355,8 +355,8 @@ namespace VRBuilder.Core
         }
 
         /// <summary>
-        /// Whether the mapper found a placeholder in this step when it loaded the process (plan W41a). It is set once at load and never saved.
-        /// A placeholder cannot be added to a step later: clones of a step are made through the JSON serializer, which refuses placeholders.
+        /// Whether the mapper found a placeholder in this step when it loaded the process (plan W41a). It is set at load and never saved. A lone
+        /// behaviour or condition pasted or removed in the editor re-derives it (plan W44, PefClipboard.RefreshPlaceholderStates).
         /// </summary>
         [IgnoreDataMember]
         internal bool HoldsPlaceholder { get; set; }
