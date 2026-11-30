@@ -2,7 +2,7 @@
 
 using System.Collections.Generic;
 
-namespace VRBuilder.Core.Editor.ProcessAssets
+namespace VRBuilder.Core.Serialization.Pef
 {
     /// <summary>
     /// Minimal file operations used by the pef editor store and rename logic.
