@@ -70,7 +70,7 @@ namespace VRBuilder.Core.Serialization.Pef
         /// <summary>
         /// Applies <paramref name="moves"/> inside <paramref name="directory"/> in plan order. On the first I/O failure,
         /// every already-applied move is undone in reverse order and the failure (plus any rollback failure) is reported.
-        /// Moves with an unchanged name are skipped; non-I/O exceptions are not caught.
+        /// Moves with an unchanged name are skipped. Non-I/O exceptions roll back the same way, then are rethrown.
         /// </summary>
         public static PefRenameResult ApplyInDirectory(IPefFileSystem files, string directory, IReadOnlyList<PefFileMove> moves)
         {
@@ -91,12 +91,19 @@ namespace VRBuilder.Core.Serialization.Pef
                 {
                     files.Move(PathOf(directory, move.From), PathOf(directory, move.To));
                 }
-                catch (Exception exception) when (IsIoFailure(exception))
+                catch (Exception exception)
                 {
+                    // Any failure rolls the applied moves back, so no caller sees a half-renamed folder. An I/O failure is
+                    // reported as a result; any other exception is rethrown after the rollback.
                     string message = $"{move.From} could not be moved to {move.To}: {exception.Message}";
                     foreach (string problem in RollBack(files, directory, applied))
                     {
                         message += " " + problem;
+                    }
+
+                    if (IsIoFailure(exception) == false)
+                    {
+                        throw;
                     }
 
                     return new PefRenameResult(false, message);

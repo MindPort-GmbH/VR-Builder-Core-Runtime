@@ -2,6 +2,8 @@
 
 using System;
 using System.Collections.Generic;
+using System.IO;
+using System.Linq;
 
 namespace VRBuilder.Core.Serialization.Pef
 {
@@ -34,6 +36,12 @@ namespace VRBuilder.Core.Serialization.Pef
 
         private static readonly string[] OwnFileSegments = { ".mech", ".layout", ".user" };
         private static readonly char[] PathSeparators = { '/', '\\' };
+        private static readonly string[] ReservedDeviceNames =
+        {
+            "CON", "PRN", "AUX", "NUL",
+            "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+            "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+        };
 
         /// <summary>
         /// Returns the file name a scene should store for <paramref name="name"/>. A YAML root wins whenever it exists (or neither
@@ -264,7 +272,13 @@ namespace VRBuilder.Core.Serialization.Pef
                 return $"The part file '{part}' is a user file.";
             }
 
-            if (IsBackupName(part))
+            if (part.EndsWith(".yaml", StringComparison.OrdinalIgnoreCase) == false
+                && part.EndsWith(".json", StringComparison.OrdinalIgnoreCase) == false)
+            {
+                return $"The part file '{part}' is not a text file.";
+            }
+
+            if (IsBackupFileName(part))
             {
                 return $"The part file '{part}' is a backup file.";
             }
@@ -272,8 +286,17 @@ namespace VRBuilder.Core.Serialization.Pef
             return null;
         }
 
-        private static bool IsBackupName(string fileName)
+        /// <summary>
+        /// True when <paramref name="fileName"/> is a numbered backup: <c>.bak</c> and at least one digit at the very end of the name,
+        /// for example <c>Gym.mech.yaml.bak1</c>. A name that merely contains <c>.bak</c>, like <c>Shop.bakery.mech.yaml</c>, is not one.
+        /// </summary>
+        public static bool IsBackupFileName(string fileName)
         {
+            if (string.IsNullOrEmpty(fileName))
+            {
+                return false;
+            }
+
             int point = fileName.LastIndexOf('.');
             if (point < 0 || point == fileName.Length - 1)
             {
@@ -295,6 +318,61 @@ namespace VRBuilder.Core.Serialization.Pef
             }
 
             return true;
+        }
+
+        /// <summary>
+        /// Returns why <paramref name="name"/> cannot name a process folder and its files, or null when it can. The name becomes a
+        /// path segment, so separators, <c>.</c> and <c>..</c>, invalid file name characters and Windows device names are refused.
+        /// </summary>
+        public static string ProcessNameRefusal(string name)
+        {
+            if (string.IsNullOrWhiteSpace(name))
+            {
+                return "The process name is empty.";
+            }
+
+            char[] invalid = Path.GetInvalidFileNameChars().Concat(new[] { '/', '\\', ':' }).ToArray();
+            int index = name.IndexOfAny(invalid);
+            if (index >= 0)
+            {
+                return $"The process name '{name}' contains the invalid character '{name[index]}'.";
+            }
+
+            if (name == "." || name == ".." || name.EndsWith(".", StringComparison.Ordinal) || name.EndsWith(" ", StringComparison.Ordinal))
+            {
+                return $"The process name '{name}' is not a usable folder name.";
+            }
+
+            string stem = name.Split('.')[0];
+            if (ReservedDeviceNames.Any(reserved => string.Equals(reserved, stem, StringComparison.OrdinalIgnoreCase)))
+            {
+                return $"The process name '{name}' is a reserved device name on Windows.";
+            }
+
+            return null;
+        }
+
+        /// <summary>
+        /// Returns <paramref name="name"/> when <paramref name="taken"/> says no process uses it; otherwise the first of
+        /// "name 1", "name 2", ... that is free.
+        /// </summary>
+        public static string FreeProcessName(string name, Func<string, bool> taken)
+        {
+            if (taken == null) throw new ArgumentNullException(nameof(taken));
+
+            if (taken(name) == false)
+            {
+                return name;
+            }
+
+            for (int counter = 1; ; counter++)
+            {
+                string candidate = name + " " + counter;
+                if (taken(candidate) == false)
+                {
+                    return candidate;
+                }
+            }
         }
 
         private static string CollapseOwnFileSegment(string name)

@@ -67,7 +67,7 @@ namespace VRBuilder.Core.Serialization.Pef
                 return true;
             }
 
-            if (fileName.IndexOf(".bak", StringComparison.OrdinalIgnoreCase) >= 0)
+            if (PefProcessFileNames.IsBackupFileName(fileName))
             {
                 return true;
             }
