@@ -182,6 +182,29 @@ namespace VRBuilder.Core.Serialization.Pef
             return copy;
         }
 
+        /// <summary>Keeps records of temporarily removed entities so editor Undo can restore their saved form.</summary>
+        internal void PreserveMissingRecords(PefFormRecord previous)
+        {
+            if (previous == null) return;
+            PefFormRecord copy = previous.Clone();
+            foreach (var pair in copy.entries)
+            {
+                if (!entries.ContainsKey(pair.Key)) entries.Add(pair.Key, pair.Value);
+            }
+            foreach (var pair in copy.parameters)
+            {
+                if (!parameters.ContainsKey(pair.Key)) parameters.Add(pair.Key, pair.Value);
+            }
+            foreach (var pair in copy.unlocks)
+            {
+                if (!unlocks.ContainsKey(pair.Key)) unlocks.Add(pair.Key, pair.Value);
+            }
+            foreach (PefPart part in copy.Parts)
+            {
+                if (Parts.All(current => current.FileName != part.FileName)) Parts.Add(part);
+            }
+        }
+
         /// <summary>
         /// The unlock entries of one step as the file has them, and the GUIDs classified as groups.
         /// </summary>

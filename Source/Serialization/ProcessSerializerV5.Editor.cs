@@ -94,6 +94,13 @@ namespace VRBuilder.Core.Serialization
             return form;
         }
 
+        /// <summary>Restores editor bookkeeping after an unsuccessful file transaction.</summary>
+        internal void RestoreFormRecord(IProcess process, PefFormRecord form)
+        {
+            Forms.Remove(process);
+            if (form != null) Forms.Add(process, form.Clone());
+        }
+
     }
 
     /// <summary>
