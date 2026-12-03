@@ -37,22 +37,22 @@ namespace VRBuilder.Core.Serialization.Pef
     }
 
     /// <summary>
-    /// The placed chapters of a loaded process, for the layout and the user file.
+    /// The placed top-level and nested chapters of a loaded process, for the shared layout.
     /// </summary>
     internal static class PefLayoutScope
     {
         /// <summary>
-        /// The placed chapters of the process, in order. Unplaced definitions have no layout. Empty when there is no process.
+        /// The placed chapters of the process, in tree order. Unplaced definitions have no layout. Empty when there is no process.
         /// </summary>
         public static IReadOnlyList<PefLayoutChapter> Of(PefDocument document)
         {
             var result = new List<PefLayoutChapter>();
-            if (document == null || document.Process == null)
+            if (document == null)
             {
                 return result;
             }
 
-            foreach (var chapter in document.Process.Chapters)
+            foreach (var chapter in document.EnumerateTreeOrder().OfType<PefChapter>())
             {
                 var steps = chapter.Steps.ToList();
                 Guid? start = null;
