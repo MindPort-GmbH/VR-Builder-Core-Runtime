@@ -497,8 +497,8 @@ namespace VRBuilder.Core.Serialization.Pef
             }
 
             /// <summary>
-            /// A sequence is written in flow style only when it is flagged as flow and every item is an integer: the layout
-            /// cells of spec section 13.2. Any other sequence is a block sequence.
+            /// A flagged sequence of numbers is written in flow style for the layout positions of spec section 13.2.
+            /// Any other sequence is a block sequence.
             /// </summary>
             private static bool IsFlowable(PefNode sequence)
             {
@@ -509,7 +509,7 @@ namespace VRBuilder.Core.Serialization.Pef
 
                 foreach (var item in sequence.Items)
                 {
-                    if (item.Kind != PefNodeKind.Integer)
+                    if (item.Kind != PefNodeKind.Integer && item.Kind != PefNodeKind.Float)
                     {
                         return false;
                     }

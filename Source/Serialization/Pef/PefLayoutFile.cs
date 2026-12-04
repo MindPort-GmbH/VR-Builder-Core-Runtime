@@ -5,16 +5,17 @@ namespace VRBuilder.Core.Serialization.Pef
 {
     /// <summary>
     /// The result of reading a layout file (spec sections 12.1, 14.2). A layout file never stops a load: an unreadable or wrong file
-    /// is absent (<see cref="Present"/> is false, no cells), and a bad entry is dropped with its diagnostic.
+    /// is absent (<see cref="Present"/> is false, no entries), and a bad entry is dropped with its diagnostic.
     /// </summary>
     internal sealed class PefLayoutReadResult
     {
         /// <summary>
         /// Creates the result.
         /// </summary>
-        internal PefLayoutReadResult(bool present, IReadOnlyDictionary<Guid, PefLayoutCell> cells, IReadOnlyList<PefDiagnostic> diagnostics)
+        internal PefLayoutReadResult(bool present, IReadOnlyDictionary<Guid, PefLayoutCell> cells, IReadOnlyList<PefDiagnostic> diagnostics, IReadOnlyDictionary<Guid, PefUserPoint> positions = null)
         {
             Present = present;
+            Positions = positions ?? new Dictionary<Guid, PefUserPoint>();
             Cells = cells ?? throw new ArgumentNullException(nameof(cells));
             Diagnostics = diagnostics ?? throw new ArgumentNullException(nameof(diagnostics));
         }
@@ -25,9 +26,12 @@ namespace VRBuilder.Core.Serialization.Pef
         public bool Present { get; }
 
         /// <summary>
-        /// The cell of each step that has one, by the step's GUID. A step not here has no cell yet. The start step is never here.
+        /// The legacy relative cells, by step GUID.
         /// </summary>
         public IReadOnlyDictionary<Guid, PefLayoutCell> Cells { get; }
+
+        /// <summary>The shared canvas positions, by step GUID.</summary>
+        public IReadOnlyDictionary<Guid, PefUserPoint> Positions { get; }
 
         /// <summary>
         /// The errors and warnings of the file, in reading order.
@@ -37,7 +41,7 @@ namespace VRBuilder.Core.Serialization.Pef
 
     /// <summary>
     /// Reads and writes the layout file <c>Name.layout.yaml</c> (spec section 12.1). Reading is joined to the loaded mechanics by
-    /// key only. Writing takes the cells the editor holds and writes them as section 12.1 and 13 describe.
+    /// key only. Writing takes the canvas positions the editor holds and writes them as section 12.1 and 13 describe.
     /// </summary>
     internal static class PefLayoutFile
     {
@@ -51,7 +55,7 @@ namespace VRBuilder.Core.Serialization.Pef
         /// </summary>
         internal const int Version = 2;
 
-        private static readonly string[] EntryKeys = { "slug", "id", "relPos" };
+        private static readonly string[] EntryKeys = { "slug", "id", "pos", "relPos" };
 
         /// <summary>
         /// Reads a layout file against the loaded mechanics.
@@ -123,58 +127,24 @@ namespace VRBuilder.Core.Serialization.Pef
             return new PefLayoutReadResult(false, EmptyCells(), diagnostics);
         }
 
-        /// <summary>
-        /// Writes the layout of a process. Each cell is written for the step it names when that step is placed in a chapter of the
-        /// document; the start step of a chapter and the steps without a cell are left out. Entries are sorted as section 13.4 says.
-        /// </summary>
-        /// <param name="document">The loaded document, for the chapters and their start steps.</param>
-        /// <param name="form">The form record, for the slugs.</param>
-        /// <param name="cells">The cell of each step, by GUID.</param>
-        /// <exception cref="ArgumentException">
-        /// The model breaks section 12.1: two steps of one chapter share a cell, a non-start step is on <c>[0, 0]</c>, or a start step
-        /// is not on <c>[0, 0]</c>. Nothing is written.
-        /// </exception>
-        public static byte[] Write(PefDocument document, PefFormRecord form, IReadOnlyDictionary<Guid, PefLayoutCell> cells)
+        /// <summary>Writes canvas positions sorted by their PEF keys as section 13.4 describes.</summary>
+        public static byte[] Write(PefDocument document, PefFormRecord form, IReadOnlyDictionary<Guid, PefUserPoint> positions)
         {
-            if (cells == null)
+            if (positions == null)
             {
-                throw new ArgumentNullException(nameof(cells));
+                throw new ArgumentNullException(nameof(positions));
             }
 
             var entries = new List<Entry>();
             foreach (var chapter in PefLayoutScope.Of(document))
             {
-                var taken = new Dictionary<PefLayoutCell, Guid>();
                 foreach (var step in chapter.Steps)
                 {
-                    if (!cells.TryGetValue(step.Guid, out var cell))
+                    if (positions.TryGetValue(step.Guid, out var position))
                     {
-                        continue;
+                        var key = PefLayoutKeys.KeyOf(form, step.Guid, out var isSlug);
+                        entries.Add(new Entry(key, isSlug, position));
                     }
-
-                    if (step.Guid == chapter.Start)
-                    {
-                        if (cell != PefLayoutCell.Origin)
-                        {
-                            throw new ArgumentException("The start step " + step.Guid.ToString("D") + " must be at " + PefLayoutCell.Origin + ", not " + cell + ".", nameof(cells));
-                        }
-
-                        continue;
-                    }
-
-                    if (cell == PefLayoutCell.Origin)
-                    {
-                        throw new ArgumentException("The step " + step.Guid.ToString("D") + " is at " + cell + ", the start step's cell.", nameof(cells));
-                    }
-
-                    if (taken.ContainsKey(cell))
-                    {
-                        throw new ArgumentException("Two steps of chapter " + chapter.Chapter.ToString("D") + " share the cell " + cell + ".", nameof(cells));
-                    }
-
-                    taken.Add(cell, step.Guid);
-                    var key = PefLayoutKeys.KeyOf(form, step.Guid, out var isSlug);
-                    entries.Add(new Entry(key, isSlug, cell));
                 }
             }
 
@@ -185,10 +155,10 @@ namespace VRBuilder.Core.Serialization.Pef
             {
                 var item = PefNode.Mapping();
                 item.Add(entry.IsSlug ? "slug" : "id", PefNode.Text(entry.Key));
-                var relPos = PefNode.Sequence(flow: true);
-                relPos.Add(PefNode.Integer(entry.Cell.X));
-                relPos.Add(PefNode.Integer(entry.Cell.Y));
-                item.Add("relPos", relPos);
+                var pos = PefNode.Sequence(flow: true);
+                pos.Add(PefValueConverters.FloatNode(entry.Position.X, "pos.x"));
+                pos.Add(PefValueConverters.FloatNode(entry.Position.Y, "pos.y"));
+                item.Add("pos", pos);
                 list.Add(item);
             }
 
@@ -211,18 +181,18 @@ namespace VRBuilder.Core.Serialization.Pef
 
         private readonly struct Entry
         {
-            public Entry(string key, bool isSlug, PefLayoutCell cell)
+            public Entry(string key, bool isSlug, PefUserPoint position)
             {
                 Key = key;
                 IsSlug = isSlug;
-                Cell = cell;
+                Position = position;
             }
 
             public string Key { get; }
 
             public bool IsSlug { get; }
 
-            public PefLayoutCell Cell { get; }
+            public PefUserPoint Position { get; }
         }
 
         /// <summary>
@@ -237,6 +207,8 @@ namespace VRBuilder.Core.Serialization.Pef
             private readonly Dictionary<string, Guid> slugs = new Dictionary<string, Guid>(StringComparer.Ordinal);
             private readonly Dictionary<Guid, Dictionary<PefLayoutCell, Guid>> occupied = new Dictionary<Guid, Dictionary<PefLayoutCell, Guid>>();
             private readonly Dictionary<Guid, PefLayoutCell> accepted = new Dictionary<Guid, PefLayoutCell>();
+
+            private readonly Dictionary<Guid, PefUserPoint> positions = new Dictionary<Guid, PefUserPoint>();
 
             public Reader(string fileName, PefReadResult mechanics, List<PefDiagnostic> diagnostics)
             {
@@ -289,7 +261,7 @@ namespace VRBuilder.Core.Serialization.Pef
                     }
                 }
 
-                return new PefLayoutReadResult(true, new Dictionary<Guid, PefLayoutCell>(accepted), diagnostics);
+                return new PefLayoutReadResult(true, accepted, diagnostics, positions);
             }
 
             private void ReadSteps(PefNode value)
@@ -367,6 +339,27 @@ namespace VRBuilder.Core.Serialization.Pef
                     return;
                 }
 
+                if (accepted.ContainsKey(stepGuid) || positions.ContainsKey(stepGuid))
+                {
+                    PefFileDiagnostics.Add(
+                        diagnostics,
+                        PefDiagnosticKind.DuplicateLayoutEntry,
+                        fileName,
+                        path,
+                        "The step already has an entry; this one is dropped.",
+                        entry);
+                    return;
+                }
+
+                if (entry.TryGet("pos", out var pos))
+                {
+                    if (ReadPosition(pos, PefPath.Key(path, "pos"), out var position))
+                    {
+                        positions.Add(stepGuid, position);
+                    }
+                    return;
+                }
+
                 var chapter = chapterOfStep[stepGuid];
                 if (stepGuid == chapter.Start)
                 {
@@ -376,24 +369,12 @@ namespace VRBuilder.Core.Serialization.Pef
 
                 if (!entry.TryGet("relPos", out var relPos))
                 {
-                    PefFileDiagnostics.Add(diagnostics, PefDiagnosticKind.Missing, fileName, path, "The entry has no relPos; it is dropped.", entry);
+                    PefFileDiagnostics.Add(diagnostics, PefDiagnosticKind.Missing, fileName, path, "The entry has neither pos nor relPos; it is dropped.", entry);
                     return;
                 }
 
                 if (!ReadCell(relPos, path, out var cell))
                 {
-                    return;
-                }
-
-                if (accepted.ContainsKey(stepGuid))
-                {
-                    PefFileDiagnostics.Add(
-                        diagnostics,
-                        PefDiagnosticKind.DuplicateLayoutEntry,
-                        fileName,
-                        path,
-                        "The step already has an entry; this one is dropped.",
-                        entry);
                     return;
                 }
 
@@ -429,6 +410,30 @@ namespace VRBuilder.Core.Serialization.Pef
 
                 cells.Add(cell, stepGuid);
                 accepted.Add(stepGuid, cell);
+            }
+
+            private bool ReadPosition(PefNode node, string path, out PefUserPoint position)
+            {
+                position = default;
+                if (node.Kind != PefNodeKind.Sequence || node.Count != 2)
+                {
+                    PefFileDiagnostics.Add(diagnostics, PefDiagnosticKind.WrongType, fileName, path,
+                        "pos is not a pair [x, y] of numbers; the entry is dropped.", node);
+                    return false;
+                }
+
+                try
+                {
+                    double x = PefValueConverters.ReadDouble(node.Items[0], path);
+                    double y = PefValueConverters.ReadDouble(node.Items[1], path);
+                    position = new PefUserPoint(x, y);
+                    return true;
+                }
+                catch (PefValueException exception)
+                {
+                    PefFileDiagnostics.Add(diagnostics, PefDiagnosticKind.WrongType, fileName, path, exception.Message, node);
+                    return false;
+                }
             }
 
             private bool ReadCell(PefNode relPos, string path, out PefLayoutCell cell)
