@@ -68,6 +68,20 @@ namespace VRBuilder.Core.SceneObjects
             }
         }
 
+        /// <summary>
+        /// Gets the existing object GUID without assigning a new one.
+        /// </summary>
+        public bool TryGetAssignedGuid(out Guid id)
+        {
+            id = guid;
+            if (id == Guid.Empty && SerializableGuid.IsValid(serializedGuid))
+            {
+                id = serializedGuid.Guid;
+            }
+
+            return id != Guid.Empty;
+        }
+
         [SerializeField]
         protected List<SerializableGuid> guids = new List<SerializableGuid>();
 
