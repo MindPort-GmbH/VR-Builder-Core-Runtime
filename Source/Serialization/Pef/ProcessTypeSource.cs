@@ -62,6 +62,8 @@ namespace VRBuilder.Core.Serialization.Pef
         /// <summary>
         /// A source for every type of an assembly.
         /// </summary>
+        /// <param name="assembly">The assembly to enumerate.</param>
+        /// <returns>A source that loads the assembly's types.</returns>
         public static ProcessTypeSource FromAssembly(Assembly assembly)
         {
             if (assembly == null)
