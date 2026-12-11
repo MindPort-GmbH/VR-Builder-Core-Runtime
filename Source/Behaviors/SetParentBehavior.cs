@@ -7,6 +7,7 @@ using UnityEngine.Scripting;
 using VRBuilder.Core.Attributes;
 using VRBuilder.Core.SceneObjects;
 using VRBuilder.Core.Utils;
+using VRBuilder.Core.Serialization.Pef;
 
 namespace VRBuilder.Core.Behaviors
 {
@@ -15,6 +16,7 @@ namespace VRBuilder.Core.Behaviors
     /// </summary>
     [DataContract(IsReference = true)]
     [HelpLink("https://mindport-gmbh.github.io/VR-Builder-Documentation/articles/core/set-parent-behavior.html?utm_source=unity_editor&utm_medium=referral&utm_campaign=from_unity&utm_id=from_unity")]
+    [ProcessTypeKey("[VRB]Behaviors.SetParent")]
     public class SetParentBehavior : Behavior<SetParentBehavior.EntityData>
     {
         [DisplayName("Set Parent")]

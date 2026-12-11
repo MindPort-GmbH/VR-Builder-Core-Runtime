@@ -55,6 +55,9 @@ namespace VRBuilder.Core.Serialization
         /// <inheritdoc/>
         public override byte[] ProcessToByteArray(IProcess process)
         {
+            // A placeholder of an unknown type has no JSON form (plan W41b). Refused before the graph is changed, and not caught below.
+            RefuseUnknownTypes(process);
+
             ProcessWrapper wrapper = new ProcessWrapper(process);
             byte[] bytes = null;
 
@@ -111,6 +114,8 @@ namespace VRBuilder.Core.Serialization
         /// <inheritdoc/>
         public override byte[] ChapterToByteArray(IChapter chapter)
         {
+            RefuseUnknownTypes(chapter);
+
             ChapterWrapper wrapper = new ChapterWrapper(chapter);
             byte[] bytes = null;
 

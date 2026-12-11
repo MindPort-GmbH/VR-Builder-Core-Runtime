@@ -87,6 +87,17 @@ namespace VRBuilder.Core
             }
         }
 
+        /// <inheritdoc />
+        internal override void RestoreId(Guid id)
+        {
+            base.RestoreId(id);
+
+            if (ProcessMetadata != null)
+            {
+                ProcessMetadata.Guid = id;
+            }
+        }
+
         private class ActivatingProcess : EntityIteratingProcess<IEntityNonLinearSequenceDataWithMode<IChapter>, IChapter>
         {
             private IEntity[] chapters;

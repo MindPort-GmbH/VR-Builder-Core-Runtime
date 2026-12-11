@@ -1,5 +1,17 @@
 # Changelog - VR Builder Core Runtime
 
+**Unreleased**
+
+*[Added]*
+- YAML process format: processes are read from `Name.mech.yaml` and the part files it lists. Processes in the old JSON format (versions 1 to 4) still load.
+- `ProcessTypeKeyAttribute` declares the type key of a behaviour, condition, operation, audio data class or lockable property type. `ProcessParameterAttribute` sets the parameter name in the process file.
+
+*[Changed]*
+- `ProcessSerializerV5` is the default serializer of `BaseRuntimeConfiguration` and `DefaultEditorConfiguration`. Editor configurations that keep the JSON serializer must override `Serializer` with `NewtonsoftJsonProcessSerializerV4`. The runtime tries the YAML root first whatever is configured.
+- Processes that the runtime cannot load as YAML are loaded from JSON, and the reason is logged.
+- In YAML process files, a behaviour or condition whose type is not installed (or a value of such a type inside it) is kept as a placeholder. A step holding one does not start. JSON processes read by the JSON reader are not changed and still fail on unknown types.
+- Saving a process that holds a type without a type key is refused, and the exception lists every such type.
+
 **v1.1.0 (2026/09/18 - Current)**
 
 *[Added]*

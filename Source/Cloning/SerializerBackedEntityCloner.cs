@@ -5,16 +5,21 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using VRBuilder.Core.Behaviors;
+using VRBuilder.Core.Conditions;
 using VRBuilder.Core.EntityOwners;
 using VRBuilder.Core.Serialization;
+using VRBuilder.Core.Serialization.Pef;
 
 namespace VRBuilder.Core.Cloning
 {
     /// <summary>
-    /// Creates independent entity copies by serializing and deserializing their owned graph, then regenerating IDs and remapping internal references.
+    /// Creates independent entity copies by writing their owned graph as a YAML fragment (plan 6.2) and reading it back, then regenerating IDs and
+    /// remapping internal references. Placeholders of unknown types are copied too, and the copy of a step holding one refuses to start.
     /// </summary>
     public sealed class SerializerBackedEntityCloner : IEntityCloner
     {
@@ -64,11 +69,170 @@ namespace VRBuilder.Core.Cloning
             }
         }
 
-        private readonly IProcessSerializer serializer;
+        private static readonly HashSet<Type> LoggedFallbacks = new HashSet<Type>();
 
-        public SerializerBackedEntityCloner(IProcessSerializer serializer)
+        private readonly IProcessSerializer serializer;
+        private readonly ProcessTypeRegistry registry;
+        private readonly Func<ProcessTypeRegistry> registryFactory;
+        private readonly Func<string, string> fragmentFilter;
+        private readonly Func<IPefResourceLocator> resourceFactory;
+
+        /// <summary>
+        /// Creates the cloner with the type keys of the loaded assemblies. The keys are read when the first clone runs, and a failure there is not kept.
+        /// </summary>
+        /// <param name="serializer">The serializer of clones that a fragment cannot hold (plan W45a).</param>
+        /// <exception cref="ArgumentNullException"><paramref name="serializer"/> is null.</exception>
+        public SerializerBackedEntityCloner(IProcessSerializer serializer) : this(serializer, null, null, null)
+        {
+        }
+
+        /// <summary>
+        /// Creates the cloner with the given type keys.
+        /// </summary>
+        /// <param name="serializer">The serializer of clones that a fragment cannot hold (plan W45a).</param>
+        /// <param name="registry">The type keys; null means the keys of the loaded assemblies.</param>
+        /// <exception cref="ArgumentNullException"><paramref name="serializer"/> is null.</exception>
+        public SerializerBackedEntityCloner(IProcessSerializer serializer, ProcessTypeRegistry registry) : this(serializer, registry, null, null)
+        {
+        }
+
+        /// <param name="registryFactory">Builds the type keys when no registry is given. Null means the keys of the loaded assemblies.</param>
+        /// <param name="fragmentFilter">Changes the fragment text before it is read. Null means no change. Tests use it to make a copy fail.</param>
+        /// <param name="resourceFactory">Creates the editor's resource locator for each copy (W52c), so the copy of an asset keeps it. Null means the
+        /// locator of the serializer, if it has one (none at runtime).</param>
+        internal SerializerBackedEntityCloner(IProcessSerializer serializer, ProcessTypeRegistry registry,
+            Func<ProcessTypeRegistry> registryFactory, Func<string, string> fragmentFilter, Func<IPefResourceLocator> resourceFactory = null)
         {
             this.serializer = serializer ?? throw new ArgumentNullException(nameof(serializer));
+            this.registry = registry;
+            this.registryFactory = registryFactory;
+            this.fragmentFilter = fragmentFilter;
+            this.resourceFactory = resourceFactory;
+        }
+
+        /// <summary>
+        /// Copies the entity through a YAML fragment (plan 6.2). Returns null when the fragment cannot hold the entity: a type without a key, a value
+        /// the fragment cannot write, or a value the mapper refuses (plan W45a). The caller then uses the serializer.
+        /// </summary>
+        private IEntity CopyThroughFragment<TEntity>(TEntity source, IReadOnlyList<IEntity> sourceEntities, IReadOnlyCollection<EntityReference> sourceReferences)
+            where TEntity : class, IEntity
+        {
+            try
+            {
+                // The export must leave nothing out (any mapper message refuses it), and the copy may hold only the placeholders the source holds.
+                IPefResourceLocator resources = resourceFactory != null ? resourceFactory() : (serializer as ProcessSerializerV5)?.ResourceLocator;
+                string fragment = PefFragmentCodec.Write(source, Registry, null, out _, resources);
+                if (fragmentFilter != null)
+                {
+                    fragment = fragmentFilter(fragment);
+                }
+
+                IEntity copy = PefFragmentCodec.Read(fragment, Registry, out IReadOnlyList<string> placeholders, out _, resources);
+                int sourcePlaceholders = sourceEntities.Count(entity => entity is FallbackBehavior || entity is FallbackCondition);
+                if (placeholders.Count != sourcePlaceholders)
+                {
+                    throw new PefFragmentNotExpressibleException("The copy would hold " + placeholders.Count + " placeholder(s), the source holds " + sourcePlaceholders + ".");
+                }
+
+                // A reference that the fragment read back differently (type or identifier, plan W29) refuses the fragment: the serializer makes the copy.
+                // Identity of outside targets is not compared here: the remap after the copy sets them from the source objects.
+                if (!SameReferences(sourceReferences, GetEntityReferences(GetOwnedEntities(copy))))
+                {
+                    throw new PefFragmentNotExpressibleException("The copy's entity references differ from the source's.");
+                }
+
+                return copy;
+            }
+            catch (Exception exception) when (IsFragmentRefusal(exception))
+            {
+                LogFallback(exception);
+                return null;
+            }
+        }
+
+        /// <summary>
+        /// The failures that send a clone to the serializer (plan W45a, W29): a fragment that cannot be made, read or built, including a type registry
+        /// that cannot be built. A failure of the serializer itself is not caught.
+        /// </summary>
+        private static bool IsFragmentRefusal(Exception exception)
+        {
+            return exception is MissingTypeKeyException
+                || exception is PefFragmentNotExpressibleException
+                || exception is PefValueException
+                || exception is PefMappingException
+                || exception is ProcessTypeRegistryException
+                || exception is InvalidDataException
+                || exception is NullReferenceException
+                || exception is InvalidOperationException
+                || exception is InvalidCastException
+                || exception is ArgumentException
+                || exception is TargetInvocationException;
+        }
+
+        /// <summary>
+        /// Logs a fallback once per kind of failure. A missing type key is the expected case and is not logged, so a codec bug stays visible.
+        /// </summary>
+        private static void LogFallback(Exception exception)
+        {
+            if (exception is MissingTypeKeyException)
+            {
+                return;
+            }
+
+            lock (LoggedFallbacks)
+            {
+                if (!LoggedFallbacks.Add(exception.GetType()))
+                {
+                    return;
+                }
+            }
+
+            UnityEngine.Debug.LogWarning("A clone was made through the serializer, because its YAML fragment could not be made ("
+                + exception.GetType().Name + "): " + exception.Message);
+        }
+
+        /// <summary>
+        /// Copies the entity through the configured serializer, the way clones were made before fragments (plan W45a).
+        /// </summary>
+        private IEntity CopyThroughSerializer<TEntity>(TEntity source) where TEntity : class, IEntity
+        {
+            // Process and chapter serializers flatten step links before writing the graph.
+            byte[] serializedEntity = source switch
+            {
+                IProcess process => serializer.ProcessToByteArray(process),
+                IChapter chapter => serializer.ChapterToByteArray(chapter),
+                _ => serializer.EntityToByteArray(source)
+            };
+            if (serializedEntity == null)
+            {
+                throw new InvalidOperationException("The configured serializer returned no data while cloning an entity.");
+            }
+
+            return source switch
+            {
+                IProcess _ => serializer.ProcessFromByteArray(serializedEntity),
+                IChapter _ => serializer.ChapterFromByteArray(serializedEntity),
+                _ => serializer.EntityFromByteArray(serializedEntity)
+            };
+        }
+
+        private ProcessTypeRegistry Registry
+        {
+            get
+            {
+                if (registry != null)
+                {
+                    return registry;
+                }
+
+                if (registryFactory != null)
+                {
+                    return registryFactory();
+                }
+
+                // The default registry is tolerant and shared with the V5 serializer, so it is built and reported once (plan W47).
+                return ProcessSerializerV5.GetDefaultRegistry();
+            }
         }
 
         /// <inheritdoc />
@@ -84,28 +248,11 @@ namespace VRBuilder.Core.Cloning
             IReadOnlyCollection<EntityReference> sourceReferences = GetEntityReferences(sourceEntities);
             IReadOnlyDictionary<Guid, IEntity> objectReferenceTargetsBySourceId = IndexObjectReferenceTargets(sourceReferences);
 
-            // Process and chapter serializers flatten step links before writing the graph.
-            byte[] serializedEntity = source switch
-            {
-                IProcess process => serializer.ProcessToByteArray(process),
-                IChapter chapter => serializer.ChapterToByteArray(chapter),
-                _ => serializer.EntityToByteArray(source)
-            };
-            if (serializedEntity == null)
-            {
-                throw new InvalidOperationException("The configured serializer returned no data while cloning an entity.");
-            }
-
-            IEntity deserializedEntity = source switch
-            {
-                IProcess _ => serializer.ProcessFromByteArray(serializedEntity),
-                IChapter _ => serializer.ChapterFromByteArray(serializedEntity),
-                _ => serializer.EntityFromByteArray(serializedEntity)
-            };
+            IEntity deserializedEntity = CopyThroughFragment(source, sourceEntities, sourceReferences) ?? CopyThroughSerializer(source);
 
             if (deserializedEntity is not TEntity copy)
             {
-                throw new InvalidOperationException($"The configured serializer returned '{deserializedEntity?.GetType().FullName ?? "null"}' while cloning '{source.GetType().FullName}'.");
+                throw new InvalidOperationException($"The configured copy returned '{deserializedEntity?.GetType().FullName ?? "null"}' while cloning '{source.GetType().FullName}'.");
             }
 
             IReadOnlyList<IEntity> copiedEntities = GetOwnedEntities(copy);
@@ -141,28 +288,7 @@ namespace VRBuilder.Core.Cloning
 
         private static IReadOnlyList<IEntity> GetOwnedEntities(IEntity root)
         {
-            List<IEntity> entities = new List<IEntity>();
-            HashSet<IEntity> visited = new HashSet<IEntity>(ReferenceComparer<IEntity>.Instance);
-            CollectOwnedEntities(root, entities, visited);
-            return entities;
-        }
-
-        private static void CollectOwnedEntities(IEntity entity, ICollection<IEntity> entities, ISet<IEntity> visited)
-        {
-            if (entity == null || visited.Add(entity) == false)
-            {
-                return;
-            }
-
-            entities.Add(entity);
-
-            if (entity is IDataOwner dataOwner && dataOwner.Data is IEntityCollectionData collectionData)
-            {
-                foreach (IEntity child in collectionData.GetChildren() ?? Enumerable.Empty<IEntity>())
-                {
-                    CollectOwnedEntities(child, entities, visited);
-                }
-            }
+            return PefSerializationCallbacks.GetOwnedEntities(root);
         }
 
         private static IReadOnlyDictionary<Guid, IEntity> IndexEntitiesById(IEnumerable<IEntity> entities, string graphName)
@@ -248,13 +374,18 @@ namespace VRBuilder.Core.Cloning
             return targetsById;
         }
 
-        private static void ValidateCopiedReferences(IEnumerable<EntityReference> sourceReferences, IEnumerable<EntityReference> copiedReferences)
+        private static bool SameReferences(IEnumerable<EntityReference> sourceReferences, IEnumerable<EntityReference> copiedReferences)
         {
             IReadOnlyDictionary<(Type Type, Guid Id), int> sourceReferenceCounts = CountReferences(sourceReferences);
             IReadOnlyDictionary<(Type Type, Guid Id), int> copiedReferenceCounts = CountReferences(copiedReferences);
 
-            if (sourceReferenceCounts.Count != copiedReferenceCounts.Count ||
-                sourceReferenceCounts.Any(pair => copiedReferenceCounts.TryGetValue(pair.Key, out int copiedCount) == false || copiedCount != pair.Value))
+            return sourceReferenceCounts.Count == copiedReferenceCounts.Count &&
+                sourceReferenceCounts.All(pair => copiedReferenceCounts.TryGetValue(pair.Key, out int copiedCount) && copiedCount == pair.Value);
+        }
+
+        private static void ValidateCopiedReferences(IEnumerable<EntityReference> sourceReferences, IEnumerable<EntityReference> copiedReferences)
+        {
+            if (!SameReferences(sourceReferences, copiedReferences))
             {
                 throw new InvalidOperationException("The configured serializer did not preserve the entity references of the copied graph.");
             }
