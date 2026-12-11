@@ -117,6 +117,8 @@ namespace VRBuilder.Core.Serialization.Pef
         /// <exception cref="ArgumentNullException"><paramref name="sources"/> is null.</exception>
         /// <exception cref="ArgumentException">The list holds a null entry.</exception>
         /// <exception cref="ProcessTypeRegistryException">Any type key problem was found.</exception>
+        /// <param name="sources">The sources of types to register.</param>
+        /// <returns>The registry built from the sources.</returns>
         public static ProcessTypeRegistry FromTypeSources(IEnumerable<ProcessTypeSource> sources)
         {
             return FromSources(sources, tolerant: false);
@@ -129,6 +131,8 @@ namespace VRBuilder.Core.Serialization.Pef
         /// </summary>
         /// <exception cref="ArgumentNullException"><paramref name="sources"/> is null.</exception>
         /// <exception cref="ArgumentException">The list holds a null entry.</exception>
+        /// <param name="sources">The sources of types to register.</param>
+        /// <returns>The registry built from the usable types.</returns>
         public static ProcessTypeRegistry FromTypeSourcesTolerant(IEnumerable<ProcessTypeSource> sources)
         {
             return FromSources(sources, tolerant: true);
@@ -139,6 +143,8 @@ namespace VRBuilder.Core.Serialization.Pef
         /// </summary>
         /// <exception cref="ArgumentNullException"><paramref name="assemblies"/> or one of its entries is null.</exception>
         /// <exception cref="ProcessTypeRegistryException">Any type key problem was found.</exception>
+        /// <param name="assemblies">The assemblies containing types to register.</param>
+        /// <returns>The registry built from the assemblies.</returns>
         public static ProcessTypeRegistry FromAssemblies(IEnumerable<Assembly> assemblies)
         {
             if (assemblies == null)
@@ -153,6 +159,7 @@ namespace VRBuilder.Core.Serialization.Pef
         /// Builds a registry from every type of the assemblies loaded in the current application domain. Strict. Call once and keep the result.
         /// </summary>
         /// <exception cref="ProcessTypeRegistryException">Any type key problem was found.</exception>
+        /// <returns>The registry built from loaded assemblies.</returns>
         public static ProcessTypeRegistry FromLoadedAssemblies()
         {
             return FromAssemblies(AppDomain.CurrentDomain.GetAssemblies());
@@ -163,6 +170,7 @@ namespace VRBuilder.Core.Serialization.Pef
         /// are left out and listed in <see cref="LeftOut"/> (plan W47). This is the default registry of the V5 serializer and the cloner.
         /// Call once and keep the result.
         /// </summary>
+        /// <returns>The registry built from usable types in loaded assemblies.</returns>
         public static ProcessTypeRegistry FromLoadedAssembliesTolerant()
         {
             return FromTypeSourcesTolerant(AppDomain.CurrentDomain.GetAssemblies().Select(ProcessTypeSource.FromAssembly).ToList());
@@ -171,6 +179,9 @@ namespace VRBuilder.Core.Serialization.Pef
         /// <summary>
         /// Finds the closed type that answers a key.
         /// </summary>
+        /// <param name="key">The type key to look up.</param>
+        /// <param name="type">The registered type, or null if the key is not found.</param>
+        /// <returns>True if the key is registered; otherwise false.</returns>
         public bool TryGetType(string key, out Type type)
         {
             if (key == null)
@@ -185,6 +196,9 @@ namespace VRBuilder.Core.Serialization.Pef
         /// <summary>
         /// Finds the key of a closed type. An open generic definition has no key of its own.
         /// </summary>
+        /// <param name="type">The closed type to look up.</param>
+        /// <param name="key">The registered key, or null if the type is not found.</param>
+        /// <returns>True if the type is registered; otherwise false.</returns>
         public bool TryGetKey(Type type, out string key)
         {
             if (type == null)

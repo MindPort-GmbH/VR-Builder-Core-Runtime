@@ -47,6 +47,10 @@ namespace VRBuilder.Core.Serialization.Pef
         /// Returns the file name a scene should store for <paramref name="name"/>. A YAML root wins whenever it exists (or neither
         /// file exists); a JSON-only process keeps its JSON name so existing scenes keep resolving.
         /// </summary>
+        /// <param name="name">The process name.</param>
+        /// <param name="rootExists">Whether the YAML root exists.</param>
+        /// <param name="jsonExists">Whether the JSON file exists.</param>
+        /// <returns>The file name to store.</returns>
         public static string StoredFileName(string name, bool rootExists, bool jsonExists)
         {
             return rootExists || jsonExists == false ? name + RootSuffix : name + JsonSuffix;
@@ -56,6 +60,9 @@ namespace VRBuilder.Core.Serialization.Pef
         /// True when <paramref name="fileName"/> is the YAML root or the JSON file of the process in <paramref name="directoryName"/>.
         /// Layout, user and backup files, other processes and different casing do not name the process.
         /// </summary>
+        /// <param name="fileName">The file path or name to check.</param>
+        /// <param name="directoryName">The process directory path or name.</param>
+        /// <returns>True if the file names that process; otherwise false.</returns>
         public static bool IsPefProcessFile(string fileName, string directoryName)
         {
             string file = FileNameOf(fileName);
@@ -82,6 +89,8 @@ namespace VRBuilder.Core.Serialization.Pef
         /// <summary>
         /// Classifies a file offered for import. Only a named <c>.json</c> file and a named <c>.mech.yaml</c> root are accepted.
         /// </summary>
+        /// <param name="path">The offered file path.</param>
+        /// <returns>The supported import kind, or unsupported.</returns>
         public static PefImportKind ClassifyImport(string path)
         {
             string file = FileNameOf(path);
@@ -102,6 +111,8 @@ namespace VRBuilder.Core.Serialization.Pef
         /// <summary>
         /// Removes only the root suffix from a plain file name; a layout or user name is kept as it is.
         /// </summary>
+        /// <param name="fileName">The file path or name.</param>
+        /// <returns>The file name without the root suffix, if present.</returns>
         public static string RootProcessName(string fileName)
         {
             string file = FileNameOf(fileName);
@@ -114,6 +125,8 @@ namespace VRBuilder.Core.Serialization.Pef
         /// Returns the process name a stored path stands for. The own-file segments <c>.mech</c>, <c>.layout</c> and
         /// <c>.user</c> are collapsed so a stored path to one of the process's own files names the process itself.
         /// </summary>
+        /// <param name="storedPath">The stored process file path.</param>
+        /// <returns>The process name derived from the path.</returns>
         public static string ProcessNameOf(string storedPath)
         {
             string file = FileNameOf(storedPath);
@@ -125,6 +138,9 @@ namespace VRBuilder.Core.Serialization.Pef
         /// <summary>
         /// True when the stored path stands for the process with <paramref name="name"/>.
         /// </summary>
+        /// <param name="storedPath">The stored process file path.</param>
+        /// <param name="name">The process name to compare.</param>
+        /// <returns>True if the path names the process; otherwise false.</returns>
         public static bool NamesProcess(string storedPath, string name)
         {
             return string.Equals(ProcessNameOf(storedPath), name, StringComparison.Ordinal);
@@ -133,6 +149,10 @@ namespace VRBuilder.Core.Serialization.Pef
         /// <summary>
         /// True when the process directory holds a YAML root or a JSON file for <paramref name="name"/>.
         /// </summary>
+        /// <param name="directory">The process directory.</param>
+        /// <param name="name">The process name.</param>
+        /// <param name="exists">Checks whether a file path exists.</param>
+        /// <returns>True if a root or JSON file exists; otherwise false.</returns>
         public static bool ProcessExists(string directory, string name, Func<string, bool> exists)
         {
             return exists(Combine(directory, name + RootSuffix)) || exists(Combine(directory, name + JsonSuffix));
@@ -142,6 +162,10 @@ namespace VRBuilder.Core.Serialization.Pef
         /// Returns the file name a scene should store for <paramref name="name"/> in <paramref name="directory"/>:
         /// JSON when that is the only file there, the YAML root otherwise.
         /// </summary>
+        /// <param name="directory">The process directory.</param>
+        /// <param name="name">The process name.</param>
+        /// <param name="exists">Checks whether a file path exists.</param>
+        /// <returns>The file name to store.</returns>
         public static string StoredFileNameIn(string directory, string name, Func<string, bool> exists)
         {
             bool rootExists = exists(Combine(directory, name + RootSuffix));
@@ -153,6 +177,11 @@ namespace VRBuilder.Core.Serialization.Pef
         /// The file names an importer copies for a sample process, in order: the root, its layout file when present, then the
         /// decoded <c>parts</c> of the root. Returns null with <paramref name="error"/> set when a part is unsafe or missing.
         /// </summary>
+        /// <param name="rootFileName">The root file name.</param>
+        /// <param name="rootBytes">The root file contents.</param>
+        /// <param name="exists">Checks whether a file name exists.</param>
+        /// <param name="error">The refusal reason, or null on success.</param>
+        /// <returns>The file names to copy, or null on failure.</returns>
         public static List<string> SampleCopyFileNames(string rootFileName, byte[] rootBytes, Func<string, bool> exists, out string error)
         {
             if (TryReadPartNames(rootBytes, out List<string> parts, out error) == false)
@@ -193,6 +222,10 @@ namespace VRBuilder.Core.Serialization.Pef
         /// Reads the <c>parts</c> list of a V5 root with the spec-compliant pef YAML reader. Quoted names are decoded and
         /// scalars of another kind are refused. An absent key gives an empty list; <paramref name="error"/> is null on success.
         /// </summary>
+        /// <param name="rootBytes">The root file contents.</param>
+        /// <param name="parts">The decoded part names on success.</param>
+        /// <param name="error">The failure reason, or null on success.</param>
+        /// <returns>True if the parts list was read; otherwise false.</returns>
         public static bool TryReadPartNames(byte[] rootBytes, out List<string> parts, out string error)
         {
             parts = null;
@@ -290,6 +323,8 @@ namespace VRBuilder.Core.Serialization.Pef
         /// True when <paramref name="fileName"/> is a numbered backup: <c>.bak</c> and at least one digit at the very end of the name,
         /// for example <c>Gym.mech.yaml.bak1</c>. A name that merely contains <c>.bak</c>, like <c>Shop.bakery.mech.yaml</c>, is not one.
         /// </summary>
+        /// <param name="fileName">The file name to check.</param>
+        /// <returns>True if the name ends in a numbered backup suffix; otherwise false.</returns>
         public static bool IsBackupFileName(string fileName)
         {
             if (string.IsNullOrEmpty(fileName))
@@ -324,6 +359,8 @@ namespace VRBuilder.Core.Serialization.Pef
         /// Returns why <paramref name="name"/> cannot name a process folder and its files, or null when it can. The name becomes a
         /// path segment, so separators, <c>.</c> and <c>..</c>, invalid file name characters and Windows device names are refused.
         /// </summary>
+        /// <param name="name">The proposed process name.</param>
+        /// <returns>The refusal reason, or null if the name is usable.</returns>
         public static string ProcessNameRefusal(string name)
         {
             if (string.IsNullOrWhiteSpace(name))
@@ -356,6 +393,9 @@ namespace VRBuilder.Core.Serialization.Pef
         /// Returns <paramref name="name"/> when <paramref name="taken"/> says no process uses it; otherwise the first of
         /// "name 1", "name 2", ... that is free.
         /// </summary>
+        /// <param name="name">The preferred process name.</param>
+        /// <param name="taken">Checks whether a name is already in use.</param>
+        /// <returns>The preferred name or the first available numbered variant.</returns>
         public static string FreeProcessName(string name, Func<string, bool> taken)
         {
             if (taken == null) throw new ArgumentNullException(nameof(taken));

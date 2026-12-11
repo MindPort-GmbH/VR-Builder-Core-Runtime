@@ -18,6 +18,8 @@ namespace VRBuilder.Core.Serialization.Pef
         /// <summary>
         /// Creates the result.
         /// </summary>
+        /// <param name="entity">The entity read from the text.</param>
+        /// <param name="placeholders">Messages for unknown types, or null for an empty list.</param>
         public PefFragmentResult(IEntity entity, IReadOnlyList<string> placeholders)
         {
             Entity = entity ?? throw new ArgumentNullException(nameof(entity));
@@ -49,6 +51,7 @@ namespace VRBuilder.Core.Serialization.Pef
         /// <param name="registry">The type keys. A type without a key refuses the write, named in the exception.</param>
         /// <exception cref="ArgumentNullException">An argument is null.</exception>
         /// <exception cref="ArgumentException">The entity kind has no fragment form.</exception>
+        /// <returns>The serialized fragment text.</returns>
         public static string ToText(IEntity entity, ProcessTypeRegistry registry)
         {
             return ToText(entity, registry, null);
@@ -70,6 +73,7 @@ namespace VRBuilder.Core.Serialization.Pef
         /// <param name="registry">The type keys (used for fragment text only).</param>
         /// <exception cref="ArgumentNullException">An argument is null.</exception>
         /// <exception cref="InvalidDataException">The text is neither a fragment of this version nor JSON that loads.</exception>
+        /// <returns>The entity and any placeholder messages.</returns>
         public static PefFragmentResult FromText(string text, ProcessTypeRegistry registry)
         {
             return FromText(text, registry, null);
@@ -102,6 +106,8 @@ namespace VRBuilder.Core.Serialization.Pef
         /// <summary>
         /// True when the text is fragment text of this format (its first line is the format header).
         /// </summary>
+        /// <param name="text">The text to inspect.</param>
+        /// <returns>True if the text has the fragment format header; otherwise false.</returns>
         public static bool IsFragmentText(string text)
         {
             return PefFragmentCodec.IsFragmentText(text);

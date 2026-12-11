@@ -30,6 +30,10 @@ namespace VRBuilder.Core.Serialization.Pef
         /// <paramref name="oldName"/> to <paramref name="newName"/>. Input and result are plain names of one directory;
         /// no file is touched. Part files, part backups, JSON and the manifest are never included.
         /// </summary>
+        /// <param name="fileNames">The names present in the process directory.</param>
+        /// <param name="oldName">The current process name.</param>
+        /// <param name="newName">The new process name.</param>
+        /// <returns>The planned moves, in application order.</returns>
         public static IReadOnlyList<PefFileMove> PlanOwnFiles(IEnumerable<string> fileNames, string oldName, string newName)
         {
             if (fileNames == null) throw new ArgumentNullException(nameof(fileNames));
@@ -72,6 +76,10 @@ namespace VRBuilder.Core.Serialization.Pef
         /// every already-applied move is undone in reverse order and the failure (plus any rollback failure) is reported.
         /// Moves with an unchanged name are skipped. Non-I/O exceptions roll back the same way, then are rethrown.
         /// </summary>
+        /// <param name="files">The file system used to apply the moves.</param>
+        /// <param name="directory">The process directory.</param>
+        /// <param name="moves">The planned moves.</param>
+        /// <returns>The outcome and any failure or rollback report.</returns>
         public static PefRenameResult ApplyInDirectory(IPefFileSystem files, string directory, IReadOnlyList<PefFileMove> moves)
         {
             if (files == null) throw new ArgumentNullException(nameof(files));
@@ -184,6 +192,8 @@ namespace VRBuilder.Core.Serialization.Pef
         /// <summary>
         /// Creates a result with <paramref name="message"/> as its report.
         /// </summary>
+        /// <param name="succeeded">Whether all moves succeeded.</param>
+        /// <param name="message">The report, or null for an empty report.</param>
         public PefRenameResult(bool succeeded, string message)
         {
             Succeeded = succeeded;

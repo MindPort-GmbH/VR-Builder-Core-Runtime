@@ -19,6 +19,9 @@ namespace VRBuilder.Core.Serialization.Pef
         /// Returns a stable SHA-256 digest of the bytes read from <paramref name="path"/>.
         /// A missing file (the read delegate returns null) produces a fixed missing-file digest.
         /// </summary>
+        /// <param name="path">The path passed to the reader.</param>
+        /// <param name="read">Reads the file bytes, or returns null if the file is missing.</param>
+        /// <returns>The SHA-256 digest, or a fixed value for a missing file.</returns>
         public static byte[] DigestOf(string path, Func<string, byte[]> read)
         {
             if (read == null)
@@ -43,6 +46,11 @@ namespace VRBuilder.Core.Serialization.Pef
         /// Returns true when the watcher event for <paramref name="fileName"/> at <paramref name="watcherPath"/> was not caused by our own save.
         /// Backup and non-YAML files never raise.
         /// </summary>
+        /// <param name="fileName">The changed file name.</param>
+        /// <param name="watcherPath">The path reported by the watcher.</param>
+        /// <param name="savedDigests">Digests recorded after saving, keyed by path.</param>
+        /// <param name="read">Reads file bytes, or returns null if the file is missing.</param>
+        /// <returns>True if the event represents an external change; otherwise false.</returns>
         public static bool IsExternal(string fileName, string watcherPath, IReadOnlyDictionary<string, byte[]> savedDigests, Func<string, byte[]> read)
         {
             if (IsIgnored(fileName))
