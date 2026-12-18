@@ -9,6 +9,7 @@ using VRBuilder.Core.Attributes;
 using VRBuilder.Core.Configuration;
 using VRBuilder.Core.Localization;
 using VRBuilder.Core.Settings;
+using VRBuilder.Core.Serialization.Pef;
 
 namespace VRBuilder.Core.Utils.Audio
 {
@@ -17,6 +18,7 @@ namespace VRBuilder.Core.Utils.Audio
     /// </summary>
     [DataContract(IsReference = true)]
     [DisplayName("Play Audio File")]
+    [ProcessTypeKey("[VRB]Audio.Resource")]
     public class ResourceAudio : IAudioData, ILocalizedContent
     {
         private string path;

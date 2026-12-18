@@ -11,11 +11,22 @@ using VRBuilder.Core.EntityOwners;
 namespace VRBuilder.Core
 {
     /// <summary>
+    /// An entity whose GUID the pef process mapping can restore from a file (plan task 3.4).
+    /// </summary>
+    internal interface IRestorableEntity
+    {
+        /// <summary>
+        /// Gives the entity the GUID it has in a file.
+        /// </summary>
+        void RestoreId(Guid id);
+    }
+
+    /// <summary>
     /// Abstract helper class that can be used for instances that implement <see cref="IEntity"/>. Provides implementation of the events and properties, and also
     /// offers member functions to trigger state changes.
     /// </summary>
     [DataContract(IsReference = true)]
-    public abstract class Entity<TData> : IEntity, IDataOwner<TData>, IRuntimeEntity where TData : class, IData, new()
+    public abstract class Entity<TData> : IEntity, IDataOwner<TData>, IRuntimeEntity, IRestorableEntity where TData : class, IData, new()
     {
         [IgnoreDataMember]
         private IEntity[] runtimeChildren;
@@ -61,6 +72,20 @@ namespace VRBuilder.Core
         protected void SetId(Guid id)
         {
             Id = id;
+        }
+
+        /// <summary>
+        /// Gives the entity the GUID it has in a file. Used by the pef process mapping only (plan task 3.4); a new entity keeps its random GUID.
+        /// </summary>
+        /// <param name="id">The GUID read from the file.</param>
+        internal virtual void RestoreId(Guid id)
+        {
+            SetId(id);
+        }
+
+        void IRestorableEntity.RestoreId(Guid id)
+        {
+            RestoreId(id);
         }
 
         /// <inheritdoc />

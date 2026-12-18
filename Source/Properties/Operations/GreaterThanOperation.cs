@@ -1,10 +1,15 @@
 using System;
+using VRBuilder.Core.Serialization.Pef;
 
 namespace VRBuilder.Core.Properties.Operations
 {
     /// <summary>
     /// True if left > right.
     /// </summary>
+    [ProcessTypeKey("[VRB]Operations.GreaterThanFloat", typeof(GreaterThanOperation<float>))]
+    [ProcessTypeKey("[VRB]Operations.GreaterThanString", typeof(GreaterThanOperation<string>))]
+    [ProcessTypeKey("[VRB]Operations.GreaterThanBool", typeof(GreaterThanOperation<bool>))]
+    [ProcessTypeKey("[VRB]Operations.GreaterThanInt", typeof(GreaterThanOperation<int>))]
     public class GreaterThanOperation<T> : IOperationCommand<T, bool> where T : IComparable<T>
     {
         /// <inheritdoc/>
@@ -26,6 +31,7 @@ namespace VRBuilder.Core.Properties.Operations
             GreaterThanOperation<float> flt = new GreaterThanOperation<float>();
             GreaterThanOperation<string> str = new GreaterThanOperation<string>();
             GreaterThanOperation<bool> bln = new GreaterThanOperation<bool>();
+            GreaterThanOperation<int> num = new GreaterThanOperation<int>();
         }
     }
 }

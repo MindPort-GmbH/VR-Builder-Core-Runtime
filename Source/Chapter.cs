@@ -207,6 +207,17 @@ namespace VRBuilder.Core
         }
 
         /// <inheritdoc />
+        internal override void RestoreId(Guid id)
+        {
+            base.RestoreId(id);
+
+            if (ChapterMetadata != null)
+            {
+                ChapterMetadata.Guid = id;
+            }
+        }
+
+        /// <inheritdoc />
         public override IStageProcess GetActivatingProcess()
         {
             return new ActivatingProcess(Data);

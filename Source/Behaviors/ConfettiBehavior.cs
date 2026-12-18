@@ -11,6 +11,7 @@ using VRBuilder.Core.SceneObjects;
 using VRBuilder.Core.Utils;
 using VRBuilder.Core.Utils.ParticleMachines;
 using Object = UnityEngine.Object;
+using VRBuilder.Core.Serialization.Pef;
 
 namespace VRBuilder.Core.Behaviors
 {
@@ -19,6 +20,7 @@ namespace VRBuilder.Core.Behaviors
     /// </summary>
     [DataContract(IsReference = true)]
     [HelpLink("https://mindport-gmbh.github.io/VR-Builder-Documentation/articles/core/spawn-confetti-behavior.html?utm_source=unity_editor&utm_medium=referral&utm_campaign=from_unity&utm_id=from_unity")]
+    [ProcessTypeKey("[VRB]Behaviors.Confetti")]
     public class ConfettiBehavior : Behavior<ConfettiBehavior.EntityData>
     {
         [DisplayName("Spawn Confetti")]

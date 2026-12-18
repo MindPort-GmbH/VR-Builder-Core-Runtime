@@ -9,6 +9,9 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
+using VRBuilder.Core.Behaviors;
+using VRBuilder.Core.Conditions;
+using VRBuilder.Core.EntityOwners;
 using VRBuilder.Core.IO;
 using VRBuilder.Core.UI.Drawers.Metadata;
 using VRBuilder.Core.Utils;
@@ -80,9 +83,79 @@ namespace VRBuilder.Core.Serialization.NewtonsoftJson
 
         protected byte[] Serialize(IEntity entity, JsonSerializerSettings settings)
         {
+            RefuseUnknownTypes(entity);
+
             JObject jObject = JObject.FromObject(entity, JsonSerializer.Create(settings));
             jObject.Add("$serializerVersion", Version);
             return new UTF8Encoding().GetBytes(jObject.ToString());
+        }
+
+        /// <summary>
+        /// The JSON form has no form for a placeholder of an unknown type (plan W41b): its parameters would be lost, and the reload would fail. A save
+        /// of a tree that holds one is refused, and the message names the keys. Nothing is written. Iterative (plan W11).
+        /// </summary>
+        /// <exception cref="InvalidOperationException">The tree holds a behaviour or condition of an unknown type.</exception>
+        protected static void RefuseUnknownTypes(IEntity root)
+        {
+            var keys = new List<string>();
+            var pending = new Stack<IEntity>();
+            pending.Push(root);
+            while (pending.Count > 0)
+            {
+                IEntity current = pending.Pop();
+                if (current == null)
+                {
+                    continue;
+                }
+
+                if (current is FallbackBehavior behavior && !keys.Contains(behavior.TypeKey))
+                {
+                    keys.Add(behavior.TypeKey);
+                }
+
+                if (current is FallbackCondition condition && !keys.Contains(condition.TypeKey))
+                {
+                    keys.Add(condition.TypeKey);
+                }
+
+                if (current is IProcess process && process.Data?.Chapters != null)
+                {
+                    PushAll(pending, process.Data.Chapters);
+                }
+
+                if (current is IChapter chapter && chapter.Data?.Steps != null)
+                {
+                    PushAll(pending, chapter.Data.Steps);
+                }
+
+                if (current is IDataOwner owner && owner.Data is IEntityCollectionData children && children.GetChildren() != null)
+                {
+                    PushAll(pending, children.GetChildren());
+                }
+
+                if (current is ITransition transition && transition.Data?.Conditions != null)
+                {
+                    PushAll(pending, transition.Data.Conditions);
+                }
+            }
+
+            if (keys.Count > 0)
+            {
+                throw new InvalidOperationException(
+                    "The process holds behaviours or conditions of unknown types (" + string.Join(", ", keys) + "). "
+                    + "The JSON format cannot keep them, so the process is not saved. Save it as pef, or install the types.");
+            }
+        }
+
+        private static void PushAll<T>(Stack<IEntity> pending, IEnumerable<T> items) where T : class, IEntity
+        {
+            foreach (T item in items)
+            {
+                if (item != null)
+                {
+                    pending.Push(item);
+                }
+            }
         }
 
         protected T Deserialize<T>(byte[] data, JsonSerializerSettings settings)

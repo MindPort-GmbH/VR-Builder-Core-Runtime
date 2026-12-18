@@ -6,6 +6,7 @@ using System.Runtime.Serialization;
 using UnityEngine.SceneManagement;
 using UnityEngine.Scripting;
 using VRBuilder.Core.Attributes;
+using VRBuilder.Core.Serialization.Pef;
 
 namespace VRBuilder.Core.Behaviors
 {
@@ -15,6 +16,7 @@ namespace VRBuilder.Core.Behaviors
     /// </summary>
     [DataContract(IsReference = true)]
     [HelpLink("https://mindport-gmbh.github.io/VR-Builder-Documentation/articles/core/load-scene-behavior.html?utm_source=unity_editor&utm_medium=referral&utm_campaign=from_unity&utm_id=from_unity")]
+    [ProcessTypeKey("[VRB]Behaviors.LoadScene")]
     public class LoadSceneBehavior : Behavior<LoadSceneBehavior.EntityData>
     {
         /// <summary>

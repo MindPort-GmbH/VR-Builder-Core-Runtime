@@ -6,6 +6,7 @@ using UnityEngine.Scripting;
 using VRBuilder.Core.Attributes;
 using VRBuilder.Core.EntityOwners;
 using VRBuilder.Core.EntityOwners.ParallelEntityCollection;
+using VRBuilder.Core.Serialization.Pef;
 
 namespace VRBuilder.Core.Behaviors
 {
@@ -13,6 +14,7 @@ namespace VRBuilder.Core.Behaviors
     /// Behavior that executes a stored chapter and completes when the chapter ends.
     /// </summary>
     [DataContract(IsReference = true)]
+    [ProcessTypeKey("[VRB]Behaviors.ExecuteChapter")]
     public class ExecuteChapterBehavior : Behavior<ExecuteChapterBehavior.EntityData>
     {
         /// <summary>
