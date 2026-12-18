@@ -1,6 +1,6 @@
 # Changelog - VR Builder Core Runtime
 
-**Unreleased**
+**v1.2.0 (2026/12/15 - Current)**
 
 *[Added]*
 - YAML process format: processes are read from `Name.mech.yaml` and the part files it lists. Processes in the old JSON format (versions 1 to 4) still load.
@@ -12,7 +12,7 @@
 - In YAML process files, a behaviour or condition whose type is not installed (or a value of such a type inside it) is kept as a placeholder. A step holding one does not start. JSON processes read by the JSON reader are not changed and still fail on unknown types.
 - Saving a process that holds a type without a type key is refused, and the exception lists every such type.
 
-**v1.1.0 (2026/09/18 - Current)**
+**v1.1.0 (2026/09/18)**
 
 *[Added]*
 - Process entities now have unique identifiers and entity references that can be remapped when copying a process graph.
