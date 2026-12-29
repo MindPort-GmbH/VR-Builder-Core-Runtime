@@ -6,6 +6,14 @@ using System.Reflection;
 namespace VRBuilder.Core.Serialization.Pef
 {
     /// <summary>
+    /// Excludes an assembly from automatic process type discovery. Explicit registration still includes it.
+    /// </summary>
+    [AttributeUsage(AttributeTargets.Assembly)]
+    public sealed class ExcludeFromProcessTypeDiscoveryAttribute : Attribute
+    {
+    }
+
+    /// <summary>
     /// Maps type keys (spec section 11.1) to the closed types that answer them, and back. The registry is built once from a set of types,
     /// reading their <see cref="ProcessTypeKeyAttribute"/>s. It is immutable after construction, so lookups may run on several threads.
     /// Keys are compared exactly (ordinal, case-sensitive).
@@ -156,24 +164,30 @@ namespace VRBuilder.Core.Serialization.Pef
         }
 
         /// <summary>
-        /// Builds a registry from every type of the assemblies loaded in the current application domain. Strict. Call once and keep the result.
+        /// Builds a registry from types in loaded assemblies that have not opted out. Strict. Call once and keep the result.
         /// </summary>
         /// <exception cref="ProcessTypeRegistryException">Any type key problem was found.</exception>
         /// <returns>The registry built from loaded assemblies.</returns>
         public static ProcessTypeRegistry FromLoadedAssemblies()
         {
-            return FromAssemblies(AppDomain.CurrentDomain.GetAssemblies());
+            return FromAssemblies(GetDiscoverableAssemblies());
         }
 
         /// <summary>
-        /// Builds a registry from every type of the assemblies loaded in the current application domain, tolerant: types with a key problem
+        /// Builds a registry from types in loaded assemblies that have not opted out, tolerant: types with a key problem
         /// are left out and listed in <see cref="LeftOut"/> (plan W47). This is the default registry of the V5 serializer and the cloner.
         /// Call once and keep the result.
         /// </summary>
         /// <returns>The registry built from usable types in loaded assemblies.</returns>
         public static ProcessTypeRegistry FromLoadedAssembliesTolerant()
         {
-            return FromTypeSourcesTolerant(AppDomain.CurrentDomain.GetAssemblies().Select(ProcessTypeSource.FromAssembly).ToList());
+            return FromTypeSourcesTolerant(GetDiscoverableAssemblies().Select(ProcessTypeSource.FromAssembly).ToList());
+        }
+
+        private static IEnumerable<Assembly> GetDiscoverableAssemblies()
+        {
+            return AppDomain.CurrentDomain.GetAssemblies()
+                .Where(assembly => !assembly.IsDefined(typeof(ExcludeFromProcessTypeDiscoveryAttribute), false));
         }
 
         /// <summary>
